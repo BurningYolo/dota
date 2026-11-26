@@ -96,16 +96,11 @@ try {
     unset($db);
 
     $entries = [['data/collector.sqlite', $snapshotPath]];
-    foreach ([
-        'live' => glob($dataDir . '/live/*.jsonl') ?: [],
-        'final' => glob($dataDir . '/final/*.json') ?: [],
-    ] as $folder => $folderFiles) {
-        foreach ($folderFiles as $file) {
+    foreach (glob($dataDir . '/final/*.json') ?: [] as $file) {
             if (!is_file($file) || is_link($file)) {
                 continue;
             }
-            $entries[] = ['data/' . $folder . '/' . basename($file), $file];
-        }
+            $entries[] = ['data/final/' . basename($file), $file];
     }
     foreach ($entries as [$archiveName]) {
         if (strlen($archiveName) > 100) {

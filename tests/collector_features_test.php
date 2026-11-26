@@ -124,13 +124,13 @@ try {
     unset($db);
     [$mockServer, $mockUrl, $apiLog] = startMockApi($root, 'live');
     [$collector, $collectorLog] = startCollector($root, $liveData, $mockUrl, ['MIN_MMR' => '6000']);
-    waitForMatchState($collector, $liveData, 9101, 'live', null, $collectorLog);
+    waitForMatchState($collector, $liveData, 9101, 'pending', null, $collectorLog);
     $db = new PDO('sqlite:' . $liveData . '/collector.sqlite');
     $db->prepare("UPDATE settings SET value = '5000' WHERE name = 'min_mmr'")->execute();
     unset($db);
-    waitForMatchState($collector, $liveData, 9102, 'live', null, $collectorLog, 20);
-    waitForMatchState($collector, $liveData, 9108, 'live', null, $collectorLog, 20);
-    waitForMatchState($collector, $liveData, 9109, 'live', null, $collectorLog, 20);
+    waitForMatchState($collector, $liveData, 9102, 'pending', null, $collectorLog, 20);
+    waitForMatchState($collector, $liveData, 9108, 'pending', null, $collectorLog, 20);
+    waitForMatchState($collector, $liveData, 9109, 'pending', null, $collectorLog, 20);
     $stale = waitForMatchState($collector, $liveData, 9106, 'ended', 1, $collectorLog);
     waitForMatchState($collector, $liveData, 9107, 'ended', null, $collectorLog);
     testStopProcess($collector);
@@ -140,20 +140,15 @@ try {
 
     $db = new PDO('sqlite:' . $liveData . '/collector.sqlite');
     $rows = $db->query('SELECT match_id, status FROM matches ORDER BY match_id')->fetchAll(PDO::FETCH_KEY_PAIR);
-    testAssert($rows === [9101 => 'live', 9102 => 'live', 9106 => 'ended', 9107 => 'ended', 9108 => 'live', 9109 => 'live'], 'A saved 5000 MMR threshold should accept matches from 5000 up even when the environment default is 6000, while applying other live-feed filters.');
+    testAssert($rows === [9101 => 'pending', 9102 => 'pending', 9106 => 'ended', 9107 => 'ended', 9108 => 'pending', 9109 => 'pending'], 'A saved 5000 MMR threshold should discover matches from 5000 up while applying other feed filters.');
     testAssertContains('Minimum MMR updated to 5000', (string)file_get_contents($collectorLog), 'Collector should log when the minimum MMR changes while it is running.');
     testAssert((int)$stale['next_at'] > time(), 'Stale matches should be queued for a delayed final fetch.');
     $missing = $db->query('SELECT misses, next_at FROM matches WHERE match_id = 9107')->fetch(PDO::FETCH_ASSOC);
     testAssert((int)$missing['misses'] === 3 && (int)$missing['next_at'] > time(), 'Matches missing for three polls should transition to ended with a final-fetch delay.');
-    $snapshotPath = $liveData . '/live/9101.jsonl';
-    testAssert(is_file($snapshotPath), 'Collector should save a new live snapshot.');
-    testAssert(is_file($liveData . '/live/9109.jsonl'), 'Collector should save a snapshot for a match exactly at the minimum MMR.');
-    $snapshot = json_decode(explode(PHP_EOL, trim((string)file_get_contents($snapshotPath)))[0], true);
-    testAssert(($snapshot['game']['match_id'] ?? null) === 9101, 'Live snapshot should contain the accepted match.');
-    testAssert(!is_file($liveData . '/live/9106.jsonl'), 'Stale matches should not receive a live snapshot.');
+    testAssert(!is_dir($liveData . '/live'), 'Collector should not create live snapshot storage.');
     testAssertContains('GET /matches/9106', (string)file_get_contents($apiLog), 'Stale match should be queued for final fetch.');
     unset($db);
-    echo "PASS: collector filters live matches, snapshots accepted games, and queues stale games\n";
+    echo "PASS: collector discovers matches without saving live snapshots and queues final fetches\n";
 
     $fetchData = $root . DIRECTORY_SEPARATOR . 'collector-fetch';
     createLegacyCollectorRow($fetchData, 9201, 'ended');

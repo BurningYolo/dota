@@ -20,7 +20,7 @@ try {
     for ($id = 101; $id <= 152; $id++) {
         $matches[] = [
             'match_id' => $id,
-            'status' => $id === 101 ? 'parsed' : ($id === 102 ? 'live' : 'ended'),
+            'status' => $id === 101 ? 'parsed' : ($id === 102 ? 'pending' : 'ended'),
             'avg_mmr' => 6000 + $id,
             'first_seen' => $now - 3600,
             'last_seen' => $now - ($id - 100),
@@ -34,15 +34,6 @@ try {
         'min_interval' => '1.1',
         'daily_budget' => '0',
     ], [$today => 7, $yesterday => 4]);
-
-    $snapshots = [
-        ['t' => $now - 60, 'game' => ['game_time' => 120, 'match_id' => 101, 'marker' => 'snapshot-one']],
-        ['t' => $now, 'game' => ['game_time' => 600, 'match_id' => 101, 'marker' => 'snapshot-two']],
-    ];
-    file_put_contents($dataDir . '/live/101.jsonl', implode("\n", array_map(
-        static fn(array $snapshot): string => json_encode($snapshot, JSON_THROW_ON_ERROR),
-        $snapshots
-    )) . "\n");
 
     $match = [
         'match_id' => 101,
@@ -87,9 +78,9 @@ try {
 
     [, $html] = testHttpRequest($baseUrl, 'index.php?q=101', $cookieJar);
     testAssertContains('data-search="101 parsed"', $html, 'Dashboard search should include the matching ID.');
-    testAssert(!str_contains($html, 'data-search="102 live"'), 'Dashboard search should exclude other IDs.');
-    [, $html] = testHttpRequest($baseUrl, 'index.php?status=live', $cookieJar);
-    testAssertContains('data-search="102 live"', $html, 'Dashboard status filter should include live matches.');
+    testAssert(!str_contains($html, 'data-search="102 pending"'), 'Dashboard search should exclude other IDs.');
+    [, $html] = testHttpRequest($baseUrl, 'index.php?status=pending', $cookieJar);
+    testAssertContains('data-search="102 pending"', $html, 'Dashboard status filter should include pending matches.');
     testAssert(!str_contains($html, 'data-search="101 parsed"'), 'Dashboard status filter should exclude parsed matches.');
     echo "PASS: dashboard search and status filters\n";
 
@@ -101,7 +92,6 @@ try {
     testAssertContains('href="data.php?match=101"', $html, 'Data browser match IDs should link to raw match files.');
     testAssert(!str_contains($html, 'href="data.php?match=102"'), 'Data browser filter should exclude unrelated matches.');
     [, $html] = testHttpRequest($baseUrl, 'data.php?match=101', $cookieJar);
-    testAssertContains('snapshot-one', $html, 'Data browser should display live snapshot JSON.');
     testAssertContains('Radiant Test', $html, 'Data browser should display final match JSON.');
     [, $html] = testHttpRequest($baseUrl, 'data.php?match=9999', $cookieJar);
     testAssertContains('No file has been saved for this match yet.', $html, 'Data browser should explain missing match files.');
@@ -138,7 +128,7 @@ try {
     [, $html] = testHttpRequest($baseUrl, 'settings.php', $cookieJar, 'POST', [
         'csrf' => $csrf, 'action' => 'login', 'password' => $password,
     ]);
-    testAssertContains('Live collector controls', $html, 'Correct settings password should unlock controls.');
+    testAssertContains('Collector controls', $html, 'Correct settings password should unlock controls.');
 
     [$status, $archiveBody] = testHttpRequest($baseUrl, 'download.php', $cookieJar);
     testAssert($status === 200, 'Authenticated data download should return HTTP 200.');
@@ -146,7 +136,6 @@ try {
     file_put_contents($archivePath, $archiveBody);
     $archive = new PharData($archivePath);
     testAssert(isset($archive['data/collector.sqlite']), 'Download should include a SQLite database snapshot.');
-    testAssert(isset($archive['data/live/101.jsonl']), 'Download should include live snapshots.');
     testAssert(isset($archive['data/final/101.json']), 'Download should include final match JSON.');
     $extractPath = $root . DIRECTORY_SEPARATOR . 'download-extracted';
     $archive->extractTo($extractPath);

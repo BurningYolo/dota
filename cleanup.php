@@ -7,30 +7,12 @@ declare(strict_types=1);
  * Delete candidates: php cleanup.php --apply
  * Optional data path: set DATA_DIR before running.
  *
- * A match is considered useful if it has at least one valid live JSONL
- * snapshot OR a final JSON object with player data. This conservative rule
- * keeps partially collected live matches that may still be useful research.
+ * A match is useful only if it has a final JSON object with player data.
  */
 
 $apply = in_array('--apply', $argv ?? [], true);
 $dataDir = rtrim((string)(getenv('DATA_DIR') ?: __DIR__ . '/data'), '/\\');
 $dbPath = $dataDir . '/collector.sqlite';
-
-function fileHasLiveSnapshot(string $path): bool
-{
-    if (!is_file($path) || (int)filesize($path) === 0) return false;
-    $handle = fopen($path, 'rb');
-    if ($handle === false) return false;
-    try {
-        while (($line = fgets($handle)) !== false) {
-            $snapshot = json_decode($line, true);
-            if (is_array($snapshot) && isset($snapshot['game']) && is_array($snapshot['game'])) return true;
-        }
-    } finally {
-        fclose($handle);
-    }
-    return false;
-}
 
 function fileHasFinalPlayers(string $path): bool
 {
@@ -56,9 +38,8 @@ try {
 $candidates = [];
 foreach ($matches as $match) {
     $id = (int)$match['match_id'];
-    $hasLive = fileHasLiveSnapshot($dataDir . '/live/' . $id . '.jsonl');
     $hasFinal = fileHasFinalPlayers($dataDir . '/final/' . $id . '.json');
-    if (!$hasLive && !$hasFinal) $candidates[] = $match;
+    if (!$hasFinal) $candidates[] = $match;
 }
 
 if (!$candidates) {
@@ -66,7 +47,7 @@ if (!$candidates) {
     exit(0);
 }
 
-echo ($apply ? 'Deleting' : 'Dry run: would delete') . ' ' . count($candidates) . " match record(s) with no usable live snapshots or final player data:\n";
+echo ($apply ? 'Deleting' : 'Dry run: would delete') . ' ' . count($candidates) . " match record(s) with no usable final player data:\n";
 foreach ($candidates as $match) {
     printf("  %s  status=%s  avg_mmr=%s\n", $match['match_id'], $match['status'], $match['avg_mmr'] ?? 'unknown');
 }
@@ -77,7 +58,7 @@ if (!$apply) {
 }
 
 // Keep the DB changes atomic. File deletion is restricted to names derived
-// from numeric match IDs and to the collector's live/final directories.
+// from numeric match IDs and to the collector's final directory.
 try {
     $db->beginTransaction();
     $delete = $db->prepare('DELETE FROM matches WHERE match_id = ?');
@@ -92,7 +73,7 @@ try {
 $removedFiles = 0;
 foreach ($candidates as $match) {
     $id = (int)$match['match_id'];
-    foreach ([$dataDir . '/live/' . $id . '.jsonl', $dataDir . '/final/' . $id . '.json'] as $path) {
+    foreach ([$dataDir . '/final/' . $id . '.json'] as $path) {
         if (is_file($path) && unlink($path)) $removedFiles++;
     }
 }

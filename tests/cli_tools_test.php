@@ -9,7 +9,7 @@ try {
     $now = time();
     $matches = [
         ['match_id' => 501, 'status' => 'parsed', 'avg_mmr' => 7000, 'last_seen' => $now],
-        ['match_id' => 502, 'status' => 'live', 'avg_mmr' => 6500, 'last_seen' => $now - 1],
+        ['match_id' => 502, 'status' => 'pending', 'avg_mmr' => 6500, 'last_seen' => $now - 1],
         ['match_id' => 503, 'status' => 'failed', 'avg_mmr' => 6000, 'last_seen' => $now - 2],
         ['match_id' => 504, 'status' => 'unparsed', 'avg_mmr' => 5500, 'last_seen' => $now - 3],
         ['match_id' => 505, 'status' => 'failed', 'avg_mmr' => 5000, 'last_seen' => $now - 4],
@@ -19,13 +19,6 @@ try {
     $db = testCreateDatabase($dataDir, $matches, [], [$today => 9, $yesterday => 4]);
     unset($db);
 
-    $validSnapshot = json_encode([
-        't' => $now,
-        'game' => ['game_time' => 300, 'match_id' => 501],
-    ], JSON_THROW_ON_ERROR);
-    file_put_contents($dataDir . '/live/501.jsonl', $validSnapshot . "\n");
-    file_put_contents($dataDir . '/live/502.jsonl', $validSnapshot . "\n");
-    file_put_contents($dataDir . '/live/504.jsonl', "{\"invalid\":true}\n");
     file_put_contents($dataDir . '/final/501.json', json_encode([
         'duration' => 1200,
         'pre_game_duration' => 90,
@@ -44,11 +37,8 @@ try {
     testAssertContains('== Matches by status ==', $statusOutput, 'Status command should summarize match stages.');
     testAssertContains('parsed', $statusOutput, 'Status command should list parsed matches.');
     testAssertContains("$today  9", $statusOutput, 'Status command should list API usage by day.');
-    testAssertContains('live:  3 files', $statusOutput, 'Status command should report live files.');
     testAssertContains('final: 2 files', $statusOutput, 'Status command should report final files.');
-    testAssertContains('snapshots=1', $statusOutput, 'Status command should report snapshot coverage.');
-    testAssertContains('parsed=yes', $statusOutput, 'Status command should identify parsed replay data.');
-    echo "PASS: status command reports match stages, API usage, storage, and coverage\n";
+    echo "PASS: status command reports match stages, API usage, and final storage\n";
 
     [$exitCode, $dryRunOutput] = testRunPhp(
         [$repo . '/cleanup.php'],
@@ -56,13 +46,12 @@ try {
         ['DATA_DIR' => $dataDir]
     );
     testAssert($exitCode === 0, 'Cleanup dry run should succeed.');
-    testAssertContains('Dry run: would delete 3 match record(s)', $dryRunOutput, 'Cleanup should identify unusable records.');
-    testAssertContains('504', $dryRunOutput, 'Malformed live snapshots should be cleanup candidates.');
+    testAssertContains('Dry run: would delete 4 match record(s)', $dryRunOutput, 'Cleanup should identify unusable records.');
+    testAssertContains('504', $dryRunOutput, 'Matches without final JSON should be cleanup candidates.');
     testAssertContains('505', $dryRunOutput, 'Final JSON without players should be a cleanup candidate.');
     testAssertContains('Nothing was changed.', $dryRunOutput, 'Cleanup dry run should not delete data.');
     $db = new PDO('sqlite:' . $dataDir . '/collector.sqlite');
     testAssert((int)$db->query('SELECT COUNT(*) FROM matches')->fetchColumn() === 5, 'Cleanup dry run should preserve all database rows.');
-    testAssert(is_file($dataDir . '/live/504.jsonl'), 'Cleanup dry run should preserve files.');
     echo "PASS: cleanup dry run preserves data and reports invalid records\n";
 
     [$exitCode, $applyOutput, $applyError] = testRunPhp(
@@ -71,11 +60,11 @@ try {
         ['DATA_DIR' => $dataDir]
     );
     testAssert($exitCode === 0, 'Cleanup apply should succeed. ' . $applyError);
-    testAssertContains('Removed 3 database record(s) and 2 associated file(s).', $applyOutput, 'Cleanup should remove only unusable rows and files.');
+    testAssertContains('Removed 4 database record(s) and 1 associated file(s).', $applyOutput, 'Cleanup should remove only unusable rows and files.');
     $remainingIds = $db->query('SELECT match_id FROM matches ORDER BY match_id')->fetchAll(PDO::FETCH_COLUMN);
-    testAssert($remainingIds === [501, 502], 'Cleanup should retain matches with valid snapshots or final players.');
-    testAssert(is_file($dataDir . '/live/501.jsonl') && is_file($dataDir . '/final/501.json'), 'Cleanup should retain valid match data.');
-    testAssert(!is_file($dataDir . '/live/504.jsonl') && !is_file($dataDir . '/final/505.json'), 'Cleanup should remove invalid per-match files.');
+    testAssert($remainingIds === [501], 'Cleanup should retain matches with valid final player data.');
+    testAssert(is_file($dataDir . '/final/501.json'), 'Cleanup should retain valid final match data.');
+    testAssert(!is_file($dataDir . '/final/505.json'), 'Cleanup should remove invalid final match files.');
     unset($db);
     echo "PASS: cleanup apply removes unusable records while preserving valid data\n";
 

@@ -2,7 +2,7 @@
 declare(strict_types=1);
 
 /**
- * Status report for dota_live_collector.php
+ * Status report for the final-match collector
  * Usage (run from the same folder as the collector): php status.php
  * Optional: set DATA_DIR if you changed it.
  */
@@ -35,32 +35,6 @@ function dirSize(string $dir): int
     }
     return $bytes;
 }
-$liveFiles  = glob($dataDir . '/live/*.jsonl') ?: [];
 $finalFiles = glob($dataDir . '/final/*.json') ?: [];
-printf("\n== Disk ==\n  live:  %d files, %.1f MB\n  final: %d files, %.1f MB\n",
-    count($liveFiles), dirSize($dataDir . '/live') / 1048576,
+printf("\n== Disk ==\n  final: %d files, %.1f MB\n",
     count($finalFiles), dirSize($dataDir . '/final') / 1048576);
-
-echo "\n== Snapshot coverage (last snapshot game_time vs match duration) ==\n";
-$rows = $db->query("SELECT match_id FROM matches WHERE status IN ('parsed','fetched','unparsed')
-                    ORDER BY last_seen DESC LIMIT 10")->fetchAll(PDO::FETCH_COLUMN);
-if (!$rows) {
-    echo "  No finished matches yet.\n";
-}
-foreach ($rows as $id) {
-    $liveFile  = "$dataDir/live/$id.jsonl";
-    $finalFile = "$dataDir/final/$id.json";
-    if (!is_file($liveFile) || !is_file($finalFile)) {
-        continue;
-    }
-    $lines = file($liveFile, FILE_IGNORE_NEW_LINES | FILE_SKIP_EMPTY_LINES);
-    $first = json_decode($lines[0], true)['game']['game_time'] ?? null;
-    $last  = json_decode(end($lines), true)['game']['game_time'] ?? null;
-    $m     = json_decode((string)file_get_contents($finalFile), true);
-    $dur   = $m['duration'] ?? null;
-    $preGame = $m['pre_game_duration'] ?? 0;
-    printf("  %s  snapshots=%d  first_t=%s  last_t=%s  duration=%s  parsed=%s\n",
-        $id, count($lines), var_export($first, true), var_export($last, true), var_export($dur, true),
-        isset($m['players'][0]['gold_t']) ? 'yes' : 'no');
-}
-echo "\nNote: if last_t is far below duration, matches are leaving /live before they end.\n";

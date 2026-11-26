@@ -1,14 +1,14 @@
 <?php
 declare(strict_types=1);
 
-/** Read-only web dashboard for the Dota live match collector. */
+/** Read-only web dashboard for the final-match collector. */
 $dataDir = rtrim((string)(getenv('DATA_DIR') ?: dirname(__DIR__) . '/data'), '/\\');
 $dbPath = $dataDir . '/collector.sqlite';
 $error = null;
 $summary = [];
 $recent = [];
 $usage = [];
-$disk = ['live_files' => 0, 'live_bytes' => 0, 'final_files' => 0, 'final_bytes' => 0];
+$disk = ['final_files' => 0, 'final_bytes' => 0];
 $page = max(1, min(100000, (int)($_GET['page'] ?? 1)));
 $filteredTotal = 0;
 $matchPages = 1;
@@ -16,7 +16,7 @@ $pageSize = (int)($_GET['per_page'] ?? 25);
 if (!in_array($pageSize, [25, 50, 100], true)) $pageSize = 25;
 $searchQuery = trim(substr((string)($_GET['q'] ?? ''), 0, 80));
 $statusFilter = (string)($_GET['status'] ?? '');
-$validStatuses = ['live', 'ended', 'fetched', 'parsed', 'unparsed', 'failed'];
+$validStatuses = ['pending', 'ended', 'fetched', 'parsed', 'unparsed', 'failed'];
 if (!in_array($statusFilter, $validStatuses, true)) $statusFilter = '';
 $minMmr = filter_var($_GET['min_mmr'] ?? null, FILTER_VALIDATE_INT);
 $maxMmr = filter_var($_GET['max_mmr'] ?? null, FILTER_VALIDATE_INT);
@@ -43,25 +43,6 @@ function gameClock(mixed $seconds): string
     $sign = $seconds < 0 ? '-' : '';
     $seconds = abs($seconds);
     return $sign . intdiv($seconds, 60) . ':' . str_pad((string)($seconds % 60), 2, '0', STR_PAD_LEFT);
-}
-
-function snapshotStats(string $path): array
-{
-    $stats = ['count' => 0, 'first_game' => null, 'last_game' => null];
-    if (!is_file($path) || ($handle = fopen($path, 'rb')) === false) return $stats;
-    try {
-        while (($line = fgets($handle)) !== false) {
-            $snapshot = json_decode($line, true);
-            if (!is_array($snapshot) || !isset($snapshot['game']) || !is_array($snapshot['game'])) continue;
-            $gameTime = $snapshot['game']['game_time'] ?? null;
-            if ($stats['count'] === 0) $stats['first_game'] = $gameTime;
-            $stats['last_game'] = $gameTime;
-            $stats['count']++;
-        }
-    } finally {
-        fclose($handle);
-    }
-    return $stats;
 }
 
 function pageUrl(int $pageNumber): string
@@ -94,12 +75,7 @@ if (is_file($dbPath)) {
         $rowsQuery->bindValue(':offset', ($page - 1) * $pageSize, PDO::PARAM_INT);
         $rowsQuery->execute();
         $recent = $rowsQuery->fetchAll(PDO::FETCH_ASSOC);
-        foreach ($recent as &$match) {
-            $match['snapshots'] = snapshotStats($dataDir . '/live/' . (int)$match['match_id'] . '.jsonl');
-        }
-        unset($match);
         $usage = $db->query('SELECT day, calls FROM usage ORDER BY day DESC LIMIT 7')->fetchAll(PDO::FETCH_ASSOC);
-        [$disk['live_files'], $disk['live_bytes']] = folderStats($dataDir . '/live', '*.jsonl');
         [$disk['final_files'], $disk['final_bytes']] = folderStats($dataDir . '/final', '*.json');
     } catch (Throwable $e) {
         $error = 'Could not read collector data. Check that PHP has PDO SQLite enabled and the data directory is readable.';
@@ -111,11 +87,11 @@ if (is_file($dbPath)) {
 }
 
 $total = array_sum(array_map('intval', $summary));
-$live = (int)($summary['live'] ?? 0);
+$pending = (int)($summary['pending'] ?? 0);
 $today = gmdate('Y-m-d');
 $callsToday = 0;
 foreach ($usage as $day) if ($day['day'] === $today) $callsToday = (int)$day['calls'];
-$statusColors = ['live' => 'green', 'ended' => 'amber', 'fetched' => 'blue', 'parsed' => 'violet', 'unparsed' => 'amber', 'failed' => 'red'];
+$statusColors = ['pending' => 'green', 'ended' => 'amber', 'fetched' => 'blue', 'parsed' => 'violet', 'unparsed' => 'amber', 'failed' => 'red'];
 ?>
 <!doctype html>
 <html lang="en">
@@ -138,13 +114,13 @@ $statusColors = ['live' => 'green', 'ended' => 'amber', 'fetched' => 'blue', 'pa
 <body>
 <main class="shell">
   <header class="top"><a class="brand brand-home" href="index.php" aria-label="Dota Observer home"><div class="mark">D</div><div><div class="eyebrow">Dota 2 · Research tools</div><div class="title">Dota Observer</div></div></a><nav style="display:flex;gap:9px;align-items:center"><a href="settings.php" style="color:#9dffc2;text-decoration:none;border:1px solid #285b3b;border-radius:8px;padding:8px 11px;font-size:12px">Collector settings</a><a href="data.php" style="color:#f0b0a7;text-decoration:none;border:1px solid #55332f;border-radius:8px;padding:8px 11px;font-size:12px">Browse raw data &amp; SQLite →</a><a href="download.php" style="color:#9dffc2;text-decoration:none;border:1px solid #285b3b;border-radius:8px;padding:8px 11px;font-size:12px">Download all data</a></nav></header>
-  <section class="hero"><div><h1>Match collector</h1><p>Live high MMR tracking and parse status at a glance.</p></div><div class="live-pill"><span class="dot"></span> Collector data</div></section>
+  <section class="hero"><div><h1>Match collector</h1><p>Final-match data and replay parse status at a glance.</p></div><div class="live-pill"><span class="dot"></span> Collector data</div></section>
   <?php if ($error): ?><div class="alert"><?= h($error) ?></div><?php endif; ?>
   <section class="cards">
     <div class="card"><div class="label">Tracked matches</div><div class="value"><?= number_format($total) ?></div><div class="sub">all recorded matches</div></div>
-    <div class="card"><div class="label">Live now</div><div class="value" style="color:var(--green)"><?= number_format($live) ?></div><div class="sub">currently being monitored</div></div>
+    <div class="card"><div class="label">Pending matches</div><div class="value" style="color:var(--green)"><?= number_format($pending) ?></div><div class="sub">awaiting final fetch</div></div>
     <div class="card"><div class="label">API calls today</div><div class="value"><?= number_format($callsToday) ?></div><div class="sub">UTC · collector request count</div></div>
-    <div class="card"><div class="label">Saved data</div><div class="value"><?= number_format(($disk['live_bytes'] + $disk['final_bytes']) / 1048576, 1) ?><small> MB</small></div><div class="sub"><?= number_format($disk['live_files'] + $disk['final_files']) ?> match files</div></div>
+    <div class="card"><div class="label">Saved data</div><div class="value"><?= number_format($disk['final_bytes'] / 1048576, 1) ?><small> MB</small></div><div class="sub"><?= number_format($disk['final_files']) ?> final match files</div></div>
   </section>
   <div class="grid">
     <section class="panel"><div class="panel-head"><div><div class="panel-title">Match library</div><div class="panel-hint">Showing <?= $filteredTotal ? (($page - 1) * $pageSize + 1) : 0 ?>–<?= min($page * $pageSize, $filteredTotal) ?> of <?= number_format($filteredTotal) ?> matches</div></div>
@@ -157,11 +133,11 @@ $statusColors = ['live' => 'green', 'ended' => 'amber', 'fetched' => 'blue', 'pa
         <button type="submit">Apply</button><a class="reset-link" href="index.php">Reset</a>
       </form>
     </div>
-      <div class="table-wrap"><table><thead><tr><th>Match ID</th><th>Status</th><th>Avg MMR</th><th>Snapshots</th><th>Game-time coverage</th><th>Last seen</th></tr></thead><tbody id="matches">
+      <div class="table-wrap"><table><thead><tr><th>Match ID</th><th>Status</th><th>Avg MMR</th><th>Final JSON</th><th>Last seen</th></tr></thead><tbody id="matches">
       <?php foreach ($recent as $row): $status = (string)$row['status']; $color = $statusColors[$status] ?? ''; ?>
-        <tr data-search="<?= h(strtolower($row['match_id'] . ' ' . $status)) ?>"><td class="id"><a href="match.php?id=<?= h($row['match_id']) ?>" style="color:inherit;text-decoration:none"><?= h($row['match_id']) ?> ↗</a></td><td><span class="badge <?= h($color) ?>"><?= h($status) ?></span></td><td class="mmr"><?= $row['avg_mmr'] === null ? '—' : number_format((int)$row['avg_mmr']) ?></td><td><?= number_format($row['snapshots']['count']) ?></td><td><?php if ($row['snapshots']['count']): ?><?= h(gameClock($row['snapshots']['first_game'])) ?> → <?= h(gameClock($row['snapshots']['last_game'])) ?><?php else: ?><span style="color:var(--muted)">No snapshots</span><?php endif; ?></td><td><?= $row['last_seen'] ? h(gmdate('M j, H:i', (int)$row['last_seen'])) . ' UTC' : '—' ?></td></tr>
+        <tr data-search="<?= h(strtolower($row['match_id'] . ' ' . $status)) ?>"><td class="id"><a href="match.php?id=<?= h($row['match_id']) ?>" style="color:inherit;text-decoration:none"><?= h($row['match_id']) ?> ↗</a></td><td><span class="badge <?= h($color) ?>"><?= h($status) ?></span></td><td class="mmr"><?= $row['avg_mmr'] === null ? '—' : number_format((int)$row['avg_mmr']) ?></td><td><?= is_file($dataDir . '/final/' . (int)$row['match_id'] . '.json') ? '<span style="color:var(--green)">Saved</span>' : '<span style="color:var(--muted)">Not yet</span>' ?></td><td><?= $row['last_seen'] ? h(gmdate('M j, H:i', (int)$row['last_seen'])) . ' UTC' : '—' ?></td></tr>
       <?php endforeach; ?>
-      <?php if (!$recent): ?><tr class="empty-row"><td class="empty" colspan="6"><?= $error ? 'Waiting for collector data.' : 'No matches recorded yet.' ?></td></tr><?php endif; ?>
+      <?php if (!$recent): ?><tr class="empty-row"><td class="empty" colspan="5"><?= $error ? 'Waiting for collector data.' : 'No matches recorded yet.' ?></td></tr><?php endif; ?>
       </tbody></table></div>
     </section>
     <aside class="side">
@@ -175,8 +151,8 @@ $statusColors = ['live' => 'green', 'ended' => 'amber', 'fetched' => 'blue', 'pa
           <div class="usage-row"><span><?= h($u['day']) ?></span><strong><?= number_format((int)$u['calls']) ?></strong></div><div class="callbar"><span style="width:<?= min(100, (int)round(100 * (int)$u['calls'] / $maxCalls)) ?>%"></span></div>
         <?php endforeach; endif; ?>
       </div></section>
-      <section class="panel"><div class="panel-head"><div><div class="panel-title">Local storage</div><div class="panel-hint">Data files on this server</div></div></div><div class="inner">
-        <div class="metric-row"><span>Live snapshots</span><strong><?= number_format($disk['live_files']) ?></strong></div><div class="metric-row"><span>Final match files</span><strong><?= number_format($disk['final_files']) ?></strong></div><div class="metric-row"><span>Total size</span><strong><?= number_format(($disk['live_bytes'] + $disk['final_bytes']) / 1048576, 1) ?> MB</strong></div>
+      <section class="panel"><div class="panel-head"><div><div class="panel-title">Local storage</div><div class="panel-hint">Final match data on this server</div></div></div><div class="inner">
+        <div class="metric-row"><span>Final match files</span><strong><?= number_format($disk['final_files']) ?></strong></div><div class="metric-row"><span>Total size</span><strong><?= number_format($disk['final_bytes'] / 1048576, 1) ?> MB</strong></div>
       </div></section>
     </aside>
     <nav class="pagination" aria-label="Match pages"><span>Page <?= number_format($page) ?> of <?= number_format($matchPages) ?></span><div><?php if ($page > 1): ?><a href="<?= h(pageUrl(1)) ?>">First</a><a href="<?= h(pageUrl($page - 1)) ?>">Previous</a><?php else: ?><span class="disabled">First</span><span class="disabled">Previous</span><?php endif; ?><?php if ($page < $matchPages): ?><a href="<?= h(pageUrl($page + 1)) ?>">Next</a><a href="<?= h(pageUrl($matchPages)) ?>">Last</a><?php else: ?><span class="disabled">Next</span><span class="disabled">Last</span><?php endif; ?></div></nav>

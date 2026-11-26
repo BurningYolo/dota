@@ -1,5 +1,5 @@
 [Unit]
-Description=Dota Observer live match collector
+Description=Dota Observer final-match collector
 After=network-online.target
 Wants=network-online.target
 

@@ -119,15 +119,15 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
   <?php elseif (!$db instanceof PDO): ?>
     <section class="panel"><div class="panelhead"><h1>Settings unavailable</h1><p><?= h($error ?? 'The collector database is not ready yet.') ?></p></div></section>
   <?php else: ?>
-    <section class="panel"><div class="panelhead"><h1>Live collector controls</h1><p>Saved values are picked up automatically on the next collector cycle.</p></div><div class="inner">
+    <section class="panel"><div class="panelhead"><h1>Collector controls</h1><p>Saved values are picked up automatically on the next collector cycle.</p></div><div class="inner">
       <form method="post"><input type="hidden" name="csrf" value="<?= h(csrfToken()) ?>"><input type="hidden" name="action" value="save">
         <div class="fields">
           <div class="field"><label for="min_mmr">Minimum average MMR</label><input id="min_mmr" name="min_mmr" type="number" min="0" max="15000" step="100" value="<?= h($settings['min_mmr']) ?>" required><div class="hint">0–15,000. Matches below this average are skipped.</div></div>
-          <div class="field"><label for="poll_seconds">Live polling interval</label><input id="poll_seconds" name="poll_seconds" type="number" min="10" max="3600" step="5" value="<?= h($settings['poll_seconds']) ?>" required><div class="hint">10–3,600 seconds between checks of the live feed.</div></div>
+          <div class="field"><label for="poll_seconds">Match discovery interval</label><input id="poll_seconds" name="poll_seconds" type="number" min="10" max="3600" step="5" value="<?= h($settings['poll_seconds']) ?>" required><div class="hint">10–3,600 seconds between OpenDota discovery checks.</div></div>
           <div class="field"><label for="min_interval">Minimum spacing between API calls</label><input id="min_interval" name="min_interval" type="number" min="0.02" max="60" step="0.1" value="<?= h($settings['min_interval']) ?>" required><div class="hint">0.02–60 seconds. The paid tier allows up to 3,000 calls per minute.</div></div>
           <div class="field"><label for="daily_budget">Daily call cap</label><input id="daily_budget" name="daily_budget" type="number" min="0" max="1000000" step="100" value="<?= h($settings['daily_budget']) ?>" required><div class="hint">Set 0 for no daily cap, or choose 1–1,000,000 calls.</div></div>
         </div>
-        <div class="cost">API calls are billed at the rate on your account. At the current 30-second poll interval, live-feed checks alone make about 2,880 calls per day.</div>
+        <div class="cost">API calls are billed at the rate on your account. Live feed calls only discover match IDs; match detail and replay parse requests are used only after matches finish.</div>
         <div class="actions"><button class="button" type="submit">Save settings</button></div>
       </form>
     </div></section>

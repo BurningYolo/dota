@@ -2,21 +2,17 @@
 declare(strict_types=1);
 
 /**
- * Dota 2 live high-MMR match collector (OpenDota API)
+ * Dota 2 final-match collector (OpenDota API)
  *
  * What it does
- *  1. Polls GET /live every POLL_SECONDS and keeps games with average_mmr >= MIN_MMR.
- *  2. Saves every live snapshot (raw JSON) to data/live/<match_id>.jsonl
- *     -> gives you leakage-free, time-stamped gold lead / score data for free.
- *  3. Never sends per-match requests while a match is live.
- *  4. When a match has been missing from /live for MISSES_TO_END polls, it is
- *     marked "ended" and is NEVER polled via /live again. Only then is the
- *     final raw JSON fetched once from GET /matches/<id> (with backoff if
- *     OpenDota doesn't have it yet).
- *  5. Requests a replay parse (POST /request/<id>) once, then re-fetches later
+ *  1. Uses GET /live only to discover completed-match IDs and average MMR.
+ *  2. Does not save live snapshots or send per-match requests for live games.
+ *  3. Once a match disappears from /live, fetches its final JSON once from
+ *     GET /matches/<id>, with backoff if OpenDota does not have it yet.
+ *  4. Requests a replay parse (POST /request/<id>) once, then re-fetches later
  *     to replace the raw JSON with the parsed version (per-minute gold/xp arrays).
  *
- * Usage:   php dota_live_collector.php
+ * Usage:   php script.php
  * Env:     OPENDOTA_API_KEY  optional key (higher limits)
  *          OPENDOTA_BASE_URL optional API root (defaults to OpenDota)
  *          MIN_MMR           default 5000
@@ -48,7 +44,7 @@ $skipLeague  = (getenv('INCLUDE_LEAGUE_GAMES') ?: '0') !== '1'; // skip pro/leag
 // If a /live entry's last_update_time stops changing for this long, treat the match as ended.
 $staleSeconds = (int)(getenv('STALE_SECONDS') ?: 600);
 
-foreach ([$dataDir, "$dataDir/live", "$dataDir/final"] as $dir) {
+foreach ([$dataDir, "$dataDir/final"] as $dir) {
     if (!is_dir($dir) && !mkdir($dir, 0775, true) && !is_dir($dir)) {
         fwrite(STDERR, "Cannot create $dir\n");
         exit(1);
@@ -59,7 +55,7 @@ $db = new PDO('sqlite:' . $dataDir . '/collector.sqlite');
 $db->setAttribute(PDO::ATTR_ERRMODE, PDO::ERRMODE_EXCEPTION);
 $db->exec('CREATE TABLE IF NOT EXISTS matches (
     match_id   INTEGER PRIMARY KEY,
-    status     TEXT NOT NULL,      -- live | ended | fetched | parsed | unparsed | failed
+    status     TEXT NOT NULL,      -- pending | ended | fetched | parsed | unparsed | failed
     avg_mmr    INTEGER,
     first_seen INTEGER,
     last_seen  INTEGER,
@@ -85,6 +81,7 @@ foreach (['last_update INTEGER NOT NULL DEFAULT 0', 'changed_at INTEGER NOT NULL
     } catch (PDOException $e) {
         // column already exists
     }
+    $db->exec("UPDATE matches SET status = 'pending' WHERE status = 'live'");
 }
 
 function logm(string $msg): void
@@ -159,9 +156,9 @@ function saveAtomic(string $path, string $content): void
     rename($tmp, $path);
 }
 
-function pollLive(): void
+function discoverMatches(): void
 {
-    global $db, $dataDir, $minMmr, $gameModes, $lobbyTypes, $skipLeague, $staleSeconds;
+    global $db, $minMmr, $gameModes, $lobbyTypes, $skipLeague, $staleSeconds;
     static $loggedKeys = false;
 
     [$code, $body] = api('GET', '/live');
@@ -192,8 +189,8 @@ function pollLive(): void
     $now = time();
     $seen = [];
     $get = $db->prepare('SELECT status, last_update, changed_at FROM matches WHERE match_id = ?');
-    $ins = $db->prepare('INSERT INTO matches (match_id, status, avg_mmr, first_seen, last_seen, last_update, changed_at)
-                         VALUES (?, \'live\', ?, ?, ?, ?, ?)');
+    $ins = $db->prepare("INSERT INTO matches (match_id, status, avg_mmr, first_seen, last_seen, last_update, changed_at)
+                         VALUES (?, 'pending', ?, ?, ?, ?, ?)");
     $insEnded = $db->prepare('INSERT INTO matches (match_id, status, avg_mmr, first_seen, last_seen, last_update, changed_at, next_at)
                               VALUES (?, \'ended\', ?, ?, ?, ?, ?, ?)');
     $upd = $db->prepare('UPDATE matches SET last_seen = ?, misses = 0, avg_mmr = ?, last_update = ?, changed_at = ? WHERE match_id = ?');
@@ -217,13 +214,11 @@ function pollLive(): void
         $get->execute([$id]);
         $row = $get->fetch(PDO::FETCH_ASSOC);
         $status = $row['status'] ?? false;
-        if ($status !== false && $status !== 'live') {
+        if ($status !== false && $status !== 'pending') {
             continue; // already ended/fetched: never track it again
         }
         $seen[$id] = true;
         $lu = (int)($g['last_update_time'] ?? 0);
-        $save = false;
-
         if ($status === false) {
             if ($lu > 0 && ($now - $lu) > $staleSeconds) {
                 // Feed entry is already stale (the game stopped updating long ago):
@@ -233,34 +228,24 @@ function pollLive(): void
                 continue;
             }
             $ins->execute([$id, $mmr, $now, $now, $lu, $now]);
-            logm("New live match $id (avg MMR $mmr)");
-            $save = true;
+            logm("New match discovered $id (avg MMR $mmr)");
         } else {
             $changed   = $lu !== (int)$row['last_update'];
             $changedAt = $changed ? $now : (int)$row['changed_at'];
             $upd->execute([$now, $mmr, $lu, $changedAt, $id]);
-            $save = $changed; // only keep snapshots that carry new information
             if (!$changed && ($now - $changedAt) > $staleSeconds) {
                 $toEnded->execute([$now + 60, $id]);
                 logm("Match $id stopped updating for " . intdiv($now - $changedAt, 60) . ' min; queued for final fetch');
             }
         }
-
-        if ($save) {
-            file_put_contents(
-                "$dataDir/live/$id.jsonl",
-                json_encode(['t' => $now, 'game' => $g]) . PHP_EOL,
-                FILE_APPEND | LOCK_EX
-            );
-        }
     }
 
-    // Live matches that disappeared from the list
-    $liveIds = $db->query("SELECT match_id FROM matches WHERE status = 'live'")->fetchAll(PDO::FETCH_COLUMN);
+    // Pending matches that disappeared from the live feed are ready for final fetches.
+    $pendingIds = $db->query("SELECT match_id FROM matches WHERE status = 'pending'")->fetchAll(PDO::FETCH_COLUMN);
     $miss = $db->prepare('UPDATE matches SET misses = misses + 1 WHERE match_id = ?');
     $end  = $db->prepare("UPDATE matches SET status = 'ended', attempts = 0, next_at = ? WHERE match_id = ?");
     $chk  = $db->prepare('SELECT misses FROM matches WHERE match_id = ?');
-    foreach ($liveIds as $id) {
+    foreach ($pendingIds as $id) {
         if (isset($seen[(int)$id])) {
             continue;
         }
@@ -349,7 +334,7 @@ loadCollectorSettings();
 logm("Collector started (MIN_MMR=$minMmr, poll={$pollSeconds}s, budget=" . ($dailyBudget === 0 ? 'unlimited' : "$dailyBudget/day") . ')');
 while (true) {
     loadCollectorSettings();
-    pollLive();
+    discoverMatches();
     fetchEnded();
     refetchParsed();
     sleep($pollSeconds);

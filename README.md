@@ -10,9 +10,8 @@ public/
   match.php           Parsed match research report
 data/
   collector.sqlite
-  live/
   final/
-script.php            Live collector
+script.php            Final-match collector
 status.php            CLI status report
 cleanup.php           CLI cleanup utility (dry run unless --apply)
 deploy/               Ubuntu/Debian systemd service and installer
@@ -37,7 +36,7 @@ The collector remains a separate CLI process:
 php script.php
 ```
 
-Use **Download all data** on the dashboard or data browser to save a `.tar.gz` archive containing the SQLite database and all live/final match JSON files. Sign in through **Collector settings** first; downloads are disabled until `SETTINGS_PASSWORD_HASH` is configured.
+Use **Download all data** on the dashboard or data browser to save a `.tar.gz` archive containing the SQLite database and final match JSON files. Sign in through **Collector settings** first; downloads are disabled until `SETTINGS_PASSWORD_HASH` is configured.
 
 The match report uses local name mappings from [OpenDota's dotaconstants](https://github.com/odota/dotaconstants). Icons load from Valve's Steam CDN. Opening a match report does not call the OpenDota API.
 

@@ -91,10 +91,9 @@ if (is_file($dbPath)) {
 }
 $totalRows ??= 0;
 $pages = max(1, (int)ceil($totalRows / $pageSize));
-$liveContent = $finalContent = null;
-$liveError = $finalError = null;
+$finalContent = null;
+$finalError = null;
 if ($matchId !== false && $matchId !== null) {
-    [$liveContent, $liveError] = readJsonFile($dataDir . '/live/' . $matchId . '.jsonl');
     [$finalContent, $finalError] = readJsonFile($dataDir . '/final/' . $matchId . '.json');
 }
 ?>
@@ -110,15 +109,11 @@ if ($matchId !== false && $matchId !== null) {
 </head>
 <body><main class="shell">
 <header class="top"><a class="brand brand-home" href="index.php" aria-label="Dota Observer home"><div class="mark">D</div><div><div class="eyebrow">Dota 2 · Research tools</div><div class="title">Dota Observer</div></div></a><div class="tools"><a class="link" href="download.php">Download all data</a><a class="link" href="index.php">← Dashboard</a></div></header>
-<h1>Data browser</h1><p class="intro">Inspect saved live snapshots, final match responses, and read-only SQLite tables.</p>
+<h1>Data browser</h1><p class="intro">Inspect final match responses and read-only SQLite tables.</p>
 <?php if ($error): ?><div class="alert"><?= h($error) ?></div><?php endif; ?>
 <?php if ($matchId !== false && $matchId !== null): ?>
-<section class="panel"><div class="head"><div><strong>Match <?= h($matchId) ?> · JSON files</strong><div class="hint">Live snapshots are JSON Lines: one timestamped snapshot per line.</div></div><div class="tools"><a class="link" href="match.php?id=<?= h($matchId) ?>">Research report →</a><a class="link" href="data.php?table=matches">Back to database</a></div></div><div class="body">
-  <h2 style="font-size:14px">Live snapshots <span class="badge">live/<?= h($matchId) ?>.jsonl</span></h2>
-  <?php if ($liveError): ?><div class="empty"><?= h($liveError) ?></div><?php else: $liveLines = preg_split('/\r?\n/', trim((string)$liveContent), -1, PREG_SPLIT_NO_EMPTY) ?: []; foreach ($liveLines as $i => $line): $decoded = json_decode($line, true); $pretty = is_array($decoded) ? json_encode($decoded, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE) : $line; $capturedAt = is_array($decoded) && isset($decoded['t']) ? gmdate('Y-m-d H:i:s', (int)$decoded['t']) . ' UTC' : 'time unknown'; $inGameTime = is_array($decoded) ? gameClock($decoded['game']['game_time'] ?? null) : 'unknown'; ?>
-    <div class="json-entry"><div class="entry-label">Snapshot <?= number_format($i + 1) ?> · Game time <?= h($inGameTime) ?> · Captured <?= h($capturedAt) ?></div><pre><?= h($pretty ?: $line) ?></pre></div>
-  <?php endforeach; if (!$liveLines): ?><div class="empty">No snapshots in this file.</div><?php endif; endif; ?>
-  <h2 style="font-size:14px;margin-top:25px">Final match response <span class="badge">final/<?= h($matchId) ?>.json</span></h2>
+<section class="panel"><div class="head"><div><strong>Match <?= h($matchId) ?> · Final JSON</strong></div><div class="tools"><a class="link" href="match.php?id=<?= h($matchId) ?>">Research report →</a><a class="link" href="data.php?table=matches">Back to database</a></div></div><div class="body">
+  <h2 style="font-size:14px">Final match response <span class="badge">final/<?= h($matchId) ?>.json</span></h2>
   <?php if ($finalError): ?><div class="empty"><?= h($finalError) ?></div><?php else: $decodedFinal = json_decode((string)$finalContent, true); $prettyFinal = is_array($decodedFinal) ? json_encode($decodedFinal, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE) : $finalContent; ?><pre><?= h($prettyFinal ?: $finalContent) ?></pre><?php endif; ?>
 </div></section>
 <?php else: ?>
