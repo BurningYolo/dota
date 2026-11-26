@@ -1,9 +1,6 @@
-name: Deploy to VPS
+name: VPS deployment (disabled)
 
 on:
-  push:
-    branches:
-      - main
   workflow_dispatch:
 
 permissions:
@@ -15,7 +12,8 @@ concurrency:
 
 jobs:
   deploy:
-    if: github.ref == 'refs/heads/main'
+    # Disabled until the VPS is renewed. This also prevents accidental manual deployments.
+    if: false
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
