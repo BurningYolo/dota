@@ -47,7 +47,7 @@ Use **Download all data** on the dashboard or data browser to save a `.tar.gz` a
 
 The match report uses local name mappings from [OpenDota's dotaconstants](https://github.com/odota/dotaconstants). Icons load from Valve's Steam CDN. Opening a match report does not call the OpenDota API.
 
-For VPS setup, see [deploy/README.md](deploy/README.md).
+For Hostinger shared-hosting or VPS deployment instructions, see [deploy/README.md](deploy/README.md).
 
 Run the offline feature tests with:
 

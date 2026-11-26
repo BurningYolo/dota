@@ -1,0 +1,99 @@
+name: Deploy to Hostinger shared hosting
+
+on:
+  push:
+    branches:
+      - main
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: hostinger-deploy
+  cancel-in-progress: true
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Validate PHP syntax
+        run: |
+          docker run --rm \
+            -v "$GITHUB_WORKSPACE:/workspace" \
+            -w /workspace \
+            php:8.3-cli \
+            sh -ec 'find . -type f -name "*.php" -not -path "./.git/*" -not -path "./data/*" -print0 | xargs -0 -r -n1 php -l'
+
+      - name: Build test image
+        run: |
+          docker build -t dota-observer:test .
+
+      - name: Run feature tests
+        run: |
+          docker run --rm \
+            -v "$GITHUB_WORKSPACE:/workspace" \
+            -w /workspace \
+            dota-observer:test \
+            sh -ec 'php tests/header_home_links_test.php &&
+                    php tests/web_features_test.php &&
+                    php tests/cli_tools_test.php &&
+                    php tests/collector_features_test.php'
+
+      - name: Configure SSH
+        env:
+          HOSTINGER_SSH_PRIVATE_KEY: ${{ secrets.HOSTINGER_SSH_PRIVATE_KEY }}
+          HOSTINGER_KNOWN_HOSTS: ${{ secrets.HOSTINGER_KNOWN_HOSTS }}
+        run: |
+          if [ -z "$HOSTINGER_SSH_PRIVATE_KEY" ] || [ -z "$HOSTINGER_KNOWN_HOSTS" ]; then
+            echo "::error::Set HOSTINGER_SSH_PRIVATE_KEY and HOSTINGER_KNOWN_HOSTS repository secrets."
+            exit 1
+          fi
+
+          install -m 700 -d "$HOME/.ssh"
+          printf '%s\n' "$HOSTINGER_SSH_PRIVATE_KEY" > "$HOME/.ssh/hostinger_deploy"
+          chmod 600 "$HOME/.ssh/hostinger_deploy"
+          printf '%s\n' "$HOSTINGER_KNOWN_HOSTS" > "$HOME/.ssh/known_hosts"
+          chmod 600 "$HOME/.ssh/known_hosts"
+
+      - name: Deploy public site and collector
+        env:
+          HOSTINGER_HOST: ${{ vars.HOSTINGER_HOST }}
+          HOSTINGER_PORT: ${{ vars.HOSTINGER_PORT }}
+          HOSTINGER_USER: ${{ vars.HOSTINGER_USER }}
+          HOSTINGER_APP_DIR: ${{ vars.HOSTINGER_APP_DIR }}
+        run: |
+          set -euo pipefail
+          for name in HOSTINGER_HOST HOSTINGER_PORT HOSTINGER_USER HOSTINGER_APP_DIR; do
+            if [ -z "${!name}" ]; then
+              echo "::error::Set the $name repository variable."
+              exit 1
+            fi
+          done
+          if [[ ! "$HOSTINGER_PORT" =~ ^[0-9]+$ ]] ||
+             [[ ! "$HOSTINGER_APP_DIR" =~ ^domains/[A-Za-z0-9._-]+$ ]]; then
+            echo "::error::HOSTINGER_PORT or HOSTINGER_APP_DIR has an invalid format."
+            exit 1
+          fi
+
+          remote="$HOSTINGER_USER@$HOSTINGER_HOST"
+          ssh_options=(-i "$HOME/.ssh/hostinger_deploy" -p "$HOSTINGER_PORT"
+            -o IdentitiesOnly=yes
+            -o BatchMode=yes
+            -o StrictHostKeyChecking=yes)
+
+          git archive --format=tar "$GITHUB_SHA" public |
+            gzip -1 |
+            ssh "${ssh_options[@]}" "$remote" \
+              "mkdir -p '$HOSTINGER_APP_DIR/public_html' '$HOSTINGER_APP_DIR/data/final' &&
+               tar -xzf - --strip-components=1 -C '$HOSTINGER_APP_DIR/public_html'"
+
+          git archive --format=tar "$GITHUB_SHA" script.php |
+            gzip -1 |
+            ssh "${ssh_options[@]}" "$remote" \
+              "mkdir -p '$HOSTINGER_APP_DIR' '$HOSTINGER_APP_DIR/data/final' &&
+               tar -xzf - -C '$HOSTINGER_APP_DIR'"

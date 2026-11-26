@@ -43,23 +43,27 @@ docker compose logs -f collector
 
 Stop both containers without deleting collected data with `docker compose down`.
 
-## Automatic deployment with GitHub Actions
+## Hostinger shared-hosting deployment with GitHub Actions
 
-`.github/workflows/deploy-vps.yml` deploys each push to `main` and can also be run manually from the Actions tab. It lints PHP, runs the offline web/collector/CLI feature tests, transfers the committed files over SSH, validates the Compose configuration, and rebuilds/restarts the services. The workflow deploys only committed files, so the VPS `.env` and `data/` are not uploaded or overwritten.
+`.github/workflows/deploy-hostinger.yml` tests the project and deploys on each push to `main`. It copies `public/` into the configured domain's `public_html/` and `script.php` beside that directory. It does not upload `.env` or `data/`; match data stays on the hosting account.
 
-Set up a dedicated SSH key for Actions:
-
-1. Generate a key pair on your computer:
+1. Generate a dedicated SSH key on your computer:
 
    ```powershell
-   ssh-keygen -t ed25519 -C "github-actions-dota-observer" -f "$env:USERPROFILE\.ssh\dota-vps-actions" -N ""
+   ssh-keygen -t ed25519 -C "github-actions-dota-observer" -f "$env:USERPROFILE\.ssh\dota-hostinger-actions" -N ""
    ```
 
-2. Add the contents of `dota-vps-actions.pub` to `/home/burningyolo/.ssh/authorized_keys` on the VPS.
-3. In the GitHub repository, open **Settings → Secrets and variables → Actions → New repository secret**. Name it `VPS_SSH_PRIVATE_KEY` and set its value to the contents of `dota-vps-actions` (the private key). Do not commit or share the private key.
-4. Push a commit to `main`, or run **Deploy to VPS** from the repository's Actions tab.
+2. Add the contents of `dota-hostinger-actions.pub` as an authorized SSH key for your Hostinger account (hPanel → **Advanced → SSH Access**).
+3. Pin the server host key. After verifying the server fingerprint, get the known-host entry for the SSH host and port:
 
-The workflow pins the VPS SSH host key so it will fail safely if the server key changes. Update the pinned key in the workflow only after verifying a legitimate host-key rotation.
+   ```powershell
+   ssh-keygen -F "[HOST]:PORT" -f "$env:USERPROFILE\.ssh\known_hosts"
+   ```
+
+   Save the matching known-host line; do not use an unverified `ssh-keyscan` result.
+4. In GitHub, open **Settings → Secrets and variables → Actions**. Add secrets `HOSTINGER_SSH_PRIVATE_KEY` (the private key file contents) and `HOSTINGER_KNOWN_HOSTS` (the verified known-host line). Add repository variables `HOSTINGER_HOST`, `HOSTINGER_PORT`, `HOSTINGER_USER`, and `HOSTINGER_APP_DIR`. The app directory is relative to the SSH home directory, for example `domains/example.com`.
+5. Push a commit to `main`. The workflow runs tests first, then deploys the site and collector. Check the **Actions** tab for the result.
+6. Configure a Hostinger cron job to run `php /absolute/path/to/script.php --once`. That invocation runs one collector cycle and exits; Hostinger's cron interval controls how often it runs. The `.env` file is not automatically loaded by cron, so configure any required environment values in the cron command or hosting panel.
 
 ## Systemd deployment (requires sudo)
 
