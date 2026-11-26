@@ -34,6 +34,15 @@ try {
         'min_interval' => '1.1',
         'daily_budget' => '0',
     ], [$today => 7, $yesterday => 4]);
+    $db->exec('CREATE TABLE collector_runs (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        started_at INTEGER NOT NULL,
+        completed_at INTEGER,
+        status TEXT NOT NULL,
+        api_requests INTEGER NOT NULL DEFAULT 0
+    )');
+    $db->prepare('INSERT INTO collector_runs (started_at, completed_at, status, api_requests) VALUES (?, ?, ?, ?)')
+        ->execute([$now - 60, $now, 'completed', 2]);
 
     $match = [
         'match_id' => 101,
@@ -74,6 +83,8 @@ try {
     testAssertContains('52', $html, 'Dashboard should render the fixture match count.');
     testAssertContains('Page 1 of 3', $html, 'Dashboard should paginate its match rows.');
     testAssertContains(number_format(7), $html, 'Dashboard should render today’s API usage.');
+    testAssertContains('Recent collector runs', $html, 'Dashboard should show the collector run log.');
+    testAssertContains('2 API requests', $html, 'Dashboard should show the request count for a collector run.');
     echo "PASS: dashboard summary and pagination\n";
 
     [, $html] = testHttpRequest($baseUrl, 'index.php?q=101', $cookieJar);

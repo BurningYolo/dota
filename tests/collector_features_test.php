@@ -126,6 +126,10 @@ try {
     testAssertContains('mode=one-shot', $onceOutput, 'One-shot collector should identify its mode.');
     testAssertContains('One-shot collector cycle complete', $onceOutput, 'One-shot collector should finish after one cycle.');
     testAssert((string)file_get_contents($apiLog) === "GET /live\n", 'One-shot collector should make one discovery request and exit.');
+    $onceDb = new PDO('sqlite:' . $onceData . '/collector.sqlite');
+    $run = $onceDb->query('SELECT status, api_requests FROM collector_runs ORDER BY id DESC LIMIT 1')->fetch(PDO::FETCH_ASSOC);
+    testAssert($run['status'] === 'completed' && (int)$run['api_requests'] === 1, 'One-shot run log should record completion and API request count.');
+    unset($onceDb);
     echo "PASS: one-shot collector runs a single cron cycle and exits\n";
 
     $liveData = $root . DIRECTORY_SEPARATOR . 'collector-live';

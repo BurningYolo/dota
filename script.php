@@ -52,6 +52,7 @@ $minMmr      = (int)(getenv('MIN_MMR') ?: 5000);
 $pollSeconds = (int)(getenv('POLL_SECONDS') ?: 30);
 $minInterval = (float)(getenv('MIN_INTERVAL') ?: 1.1);
 $dailyBudget = (int)(getenv('DAILY_BUDGET') ?: 0);
+$apiRequestCount = 0;
 $dataDir     = rtrim((string)(getenv('DATA_DIR') ?: __DIR__ . '/data'), '/');
 // Optional filters, comma-separated ints (empty = no filter), e.g. GAME_MODES=22 LOBBY_TYPES=7
 $gameModes   = array_values(array_filter(array_map('intval', explode(',', (string)(getenv('GAME_MODES') ?: '')))));
@@ -134,7 +135,7 @@ function loadCollectorSettings(): void
 /** Returns [httpCode, body|null]. code 0 = not sent (budget) or network error. */
 function api(string $method, string $path, array $query = []): array
 {
-    global $apiBaseUrl, $apiKey, $minInterval, $dailyBudget, $db;
+    global $apiBaseUrl, $apiKey, $minInterval, $dailyBudget, $db, $apiRequestCount;
     static $last = 0.0;
 
     $day = gmdate('Y-m-d');
@@ -164,6 +165,7 @@ function api(string $method, string $path, array $query = []): array
     $code = (int)curl_getinfo($ch, CURLINFO_HTTP_CODE);
     curl_close($ch);
     $last = microtime(true);
+    $apiRequestCount++;
 
     $db->exec("INSERT INTO usage (day, calls) VALUES ('$day', 1)
                ON CONFLICT(day) DO UPDATE SET calls = calls + 1");
@@ -356,15 +358,38 @@ function refetchParsed(): void
     }
 }
 
-loadCollectorSettings();
-logm("Collector started (mode=" . ($once ? 'one-shot' : 'continuous') . ", MIN_MMR=$minMmr, poll={$pollSeconds}s, budget=" . ($dailyBudget === 0 ? 'unlimited' : "$dailyBudget/day") . ')');
 if ($once) {
-    discoverMatches();
-    fetchEnded();
-    refetchParsed();
-    logm('One-shot collector cycle complete');
-    exit(0);
+    $db->exec('CREATE TABLE IF NOT EXISTS collector_runs (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        started_at INTEGER NOT NULL,
+        completed_at INTEGER,
+        status TEXT NOT NULL,
+        api_requests INTEGER NOT NULL DEFAULT 0
+    )');
+    $run = $db->prepare("INSERT INTO collector_runs (started_at, status) VALUES (?, 'running')");
+    $run->execute([time()]);
+    $runId = (int)$db->lastInsertId();
+
+    try {
+        loadCollectorSettings();
+        logm("Collector started (mode=one-shot, MIN_MMR=$minMmr, poll={$pollSeconds}s, budget=" . ($dailyBudget === 0 ? 'unlimited' : "$dailyBudget/day") . ')');
+        discoverMatches();
+        fetchEnded();
+        refetchParsed();
+        $finish = $db->prepare("UPDATE collector_runs SET completed_at = ?, status = 'completed', api_requests = ? WHERE id = ?");
+        $finish->execute([time(), $apiRequestCount, $runId]);
+        logm('One-shot collector cycle complete');
+        exit(0);
+    } catch (Throwable $e) {
+        $finish = $db->prepare("UPDATE collector_runs SET completed_at = ?, status = 'failed', api_requests = ? WHERE id = ?");
+        $finish->execute([time(), $apiRequestCount, $runId]);
+        fwrite(STDERR, 'One-shot collector cycle failed: ' . $e->getMessage() . PHP_EOL);
+        exit(1);
+    }
 }
+
+loadCollectorSettings();
+logm("Collector started (mode=continuous, MIN_MMR=$minMmr, poll={$pollSeconds}s, budget=" . ($dailyBudget === 0 ? 'unlimited' : "$dailyBudget/day") . ')');
 while (true) {
     loadCollectorSettings();
     discoverMatches();

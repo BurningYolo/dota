@@ -45,7 +45,7 @@ Stop both containers without deleting collected data with `docker compose down`.
 
 ## Hostinger shared-hosting deployment with GitHub Actions
 
-`.github/workflows/deploy-hostinger.yml` tests the project and deploys on each push to `main`. It copies `public/` and `script.php` into the configured domain's `public_html/`. The runtime data directory is `public_html/data/`; its `.htaccess` denies direct web access, and the root `.htaccess` blocks `.env` and web requests to the CLI-only `script.php`. The workflow never uploads `.env` or match data. If the previous deployment has data in the app directory's `data/`, the workflow copies it into `public_html/data/` on the first deploy where the destination database does not exist.
+`.github/workflows/deploy-hostinger.yml` tests the project and deploys on each push to `main`. It copies `public/` and `script.php` into the configured domain's `public_html/`. The runtime data directory is `public_html/data/`; its `.htaccess` denies direct web access, and the root `.htaccess` blocks `.env` and web requests to the CLI-only `script.php`. The workflow never uploads `.env` or match data. If the previous deployment has data in the app directory's `data/`, the workflow copies it into `public_html/data/` on the first deploy where the destination database does not exist. The dashboard shows the latest 10 one-shot collector runs with their status and API-request count.
 
 1. Generate a dedicated SSH key on your computer:
 
