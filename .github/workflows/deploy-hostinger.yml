@@ -62,15 +62,15 @@ jobs:
 
       - name: Deploy public site and collector
         env:
-          HOSTINGER_HOST: ${{ vars.HOSTINGER_HOST }}
-          HOSTINGER_PORT: ${{ vars.HOSTINGER_PORT }}
-          HOSTINGER_USER: ${{ vars.HOSTINGER_USER }}
-          HOSTINGER_APP_DIR: ${{ vars.HOSTINGER_APP_DIR }}
+          HOSTINGER_HOST: ${{ secrets.HOSTINGER_HOST }}
+          HOSTINGER_PORT: ${{ secrets.HOSTINGER_PORT }}
+          HOSTINGER_USER: ${{ secrets.HOSTINGER_USER }}
+          HOSTINGER_APP_DIR: ${{ secrets.HOSTINGER_APP_DIR }}
         run: |
           set -euo pipefail
           for name in HOSTINGER_HOST HOSTINGER_PORT HOSTINGER_USER HOSTINGER_APP_DIR; do
             if [ -z "${!name}" ]; then
-              echo "::error::Set the $name repository variable."
+              echo "::error::Set the $name repository secret."
               exit 1
             fi
           done
