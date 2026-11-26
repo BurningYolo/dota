@@ -2,7 +2,8 @@
 declare(strict_types=1);
 
 /** Read-only browser for collector JSON files and SQLite records. */
-$dataDir = rtrim((string)(getenv('DATA_DIR') ?: dirname(__DIR__) . '/data'), '/\\');
+require_once __DIR__ . '/data_dir.php';
+$dataDir = appDataDir();
 $dbPath = $dataDir . '/collector.sqlite';
 $error = null;
 $tables = [];

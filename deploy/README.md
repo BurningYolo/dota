@@ -45,7 +45,7 @@ Stop both containers without deleting collected data with `docker compose down`.
 
 ## Hostinger shared-hosting deployment with GitHub Actions
 
-`.github/workflows/deploy-hostinger.yml` tests the project and deploys on each push to `main`. It copies `public/` into the configured domain's `public_html/` and `script.php` beside that directory. It does not upload `.env` or `data/`; match data stays on the hosting account.
+`.github/workflows/deploy-hostinger.yml` tests the project and deploys on each push to `main`. It copies `public/` and `script.php` into the configured domain's `public_html/`. The runtime data directory is `public_html/data/`; its `.htaccess` denies direct web access, and the root `.htaccess` blocks `.env` and web requests to the CLI-only `script.php`. The workflow never uploads `.env` or match data. If the previous deployment has data in the app directory's `data/`, the workflow copies it into `public_html/data/` on the first deploy where the destination database does not exist.
 
 1. Generate a dedicated SSH key on your computer:
 
@@ -61,9 +61,15 @@ Stop both containers without deleting collected data with `docker compose down`.
    ```
 
    Save the matching known-host line; do not use an unverified `ssh-keyscan` result.
-4. In GitHub, open **Settings → Secrets and variables → Actions**. Add secrets `HOSTINGER_SSH_PRIVATE_KEY` (the private key file contents) and `HOSTINGER_KNOWN_HOSTS` (the verified known-host line). Add repository variables `HOSTINGER_HOST`, `HOSTINGER_PORT`, `HOSTINGER_USER`, and `HOSTINGER_APP_DIR`. The app directory is relative to the SSH home directory, for example `domains/example.com`.
+4. In GitHub, open **Settings → Secrets and variables → Actions → Secrets**. Add repository secrets `HOSTINGER_SSH_PRIVATE_KEY` (the private key file contents), `HOSTINGER_KNOWN_HOSTS` (the verified known-host line), `HOSTINGER_HOST`, `HOSTINGER_PORT`, `HOSTINGER_USER`, and `HOSTINGER_APP_DIR`. The app directory is relative to the SSH home directory, for example `domains/example.com`.
 5. Push a commit to `main`. The workflow runs tests first, then deploys the site and collector. Check the **Actions** tab for the result.
-6. Configure a Hostinger cron job to run `php /absolute/path/to/script.php --once`. That invocation runs one collector cycle and exits; Hostinger's cron interval controls how often it runs. The `.env` file is not automatically loaded by cron, so configure any required environment values in the cron command or hosting panel.
+6. Create `public_html/.env` on the server and keep it out of Git. The deployment workflow does not upload or overwrite it. Protect it with `chmod 600 /absolute/path/to/public_html/.env`. Configure a Hostinger cron job to load it and run one collector cycle:
+
+   ```sh
+   set -a && . /absolute/path/to/public_html/.env && set +a && php /absolute/path/to/public_html/script.php --once
+   ```
+
+   Set the cron schedule in hPanel; `--once` runs one cycle and exits. For example, a 5-minute interval runs 12 times an hour. Use shell-compatible `NAME=value` entries in `.env`.
 
 ## Systemd deployment (requires sudo)
 

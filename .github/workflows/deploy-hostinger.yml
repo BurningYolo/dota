@@ -89,11 +89,15 @@ jobs:
           git archive --format=tar "$GITHUB_SHA" public |
             gzip -1 |
             ssh "${ssh_options[@]}" "$remote" \
-              "mkdir -p '$HOSTINGER_APP_DIR/public_html' '$HOSTINGER_APP_DIR/data/final' &&
+              "mkdir -p '$HOSTINGER_APP_DIR/public_html/data/final' &&
+               if [ -d '$HOSTINGER_APP_DIR/data' ] &&
+                  [ ! -f '$HOSTINGER_APP_DIR/public_html/data/collector.sqlite' ]; then
+                 cp -a -n '$HOSTINGER_APP_DIR/data/.' '$HOSTINGER_APP_DIR/public_html/data/'
+               fi &&
                tar -xzf - --strip-components=1 -C '$HOSTINGER_APP_DIR/public_html'"
 
           git archive --format=tar "$GITHUB_SHA" script.php |
             gzip -1 |
             ssh "${ssh_options[@]}" "$remote" \
-              "mkdir -p '$HOSTINGER_APP_DIR' '$HOSTINGER_APP_DIR/data/final' &&
-               tar -xzf - -C '$HOSTINGER_APP_DIR'"
+              "mkdir -p '$HOSTINGER_APP_DIR/public_html/data/final' &&
+               tar -xzf - -C '$HOSTINGER_APP_DIR/public_html'"

@@ -2,7 +2,8 @@
 declare(strict_types=1);
 
 /** Local parsed-match report. This page reads saved files only; it makes no API requests. */
-$dataDir = rtrim((string)(getenv('DATA_DIR') ?: dirname(__DIR__) . '/data'), '/\\');
+require_once __DIR__ . '/data_dir.php';
+$dataDir = appDataDir();
 $matchId = filter_var($_GET['id'] ?? null, FILTER_VALIDATE_INT, ['options' => ['min_range' => 1]]);
 $error = null;
 $match = null;
