@@ -80,7 +80,7 @@ if (is_file($dbPath)) {
         $usage = $db->query('SELECT day, calls FROM usage ORDER BY day DESC LIMIT 7')->fetchAll(PDO::FETCH_ASSOC);
         $hasCollectorRuns = (bool)$db->query("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'collector_runs'")->fetchColumn();
         if ($hasCollectorRuns) {
-            $collectorRuns = $db->query('SELECT started_at, status, api_requests FROM collector_runs ORDER BY id DESC LIMIT 10')->fetchAll(PDO::FETCH_ASSOC);
+            $collectorRuns = $db->query('SELECT id, started_at, status, api_requests FROM collector_runs ORDER BY id DESC LIMIT 10')->fetchAll(PDO::FETCH_ASSOC);
         }
         [$disk['final_files'], $disk['final_bytes']] = folderStats($dataDir . '/final', '*.json');
     } catch (Throwable $e) {
@@ -159,7 +159,7 @@ $statusColors = ['pending' => 'green', 'ended' => 'amber', 'fetched' => 'blue', 
       </div></section>
       <section class="panel"><div class="panel-head"><div><div class="panel-title">Recent collector runs</div><div class="panel-hint">Last 10 one-shot runs · UTC</div></div></div><div class="inner">
         <?php if (!$collectorRuns): ?><div class="empty">No collector runs recorded yet.</div><?php else: foreach ($collectorRuns as $run): $runStatus = (string)$run['status']; $runColor = $runStatus === 'completed' ? 'green' : ($runStatus === 'failed' ? 'red' : 'amber'); ?>
-          <div class="usage-row"><span><?= h(gmdate('M j, H:i', (int)$run['started_at'])) ?> UTC</span><span class="badge <?= h($runColor) ?>"><?= h(ucfirst($runStatus)) ?></span><strong><?= number_format((int)$run['api_requests']) ?> API requests</strong></div>
+          <div class="usage-row"><span><?= h(gmdate('M j, H:i', (int)$run['started_at'])) ?> UTC</span><span class="badge <?= h($runColor) ?>"><?= h(ucfirst($runStatus)) ?></span><strong><?= number_format((int)$run['api_requests']) ?> API requests</strong><a href="run.php?id=<?= (int)$run['id'] ?>">Details</a></div>
         <?php endforeach; endif; ?>
       </div></section>
       <section class="panel"><div class="panel-head"><div><div class="panel-title">Local storage</div><div class="panel-hint">Final match data on this server</div></div></div><div class="inner">

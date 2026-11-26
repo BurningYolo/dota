@@ -129,6 +129,12 @@ try {
     $onceDb = new PDO('sqlite:' . $onceData . '/collector.sqlite');
     $run = $onceDb->query('SELECT status, api_requests FROM collector_runs ORDER BY id DESC LIMIT 1')->fetch(PDO::FETCH_ASSOC);
     testAssert($run['status'] === 'completed' && (int)$run['api_requests'] === 1, 'One-shot run log should record completion and API request count.');
+    $requests = $onceDb->query('SELECT method, path, http_code, outcome FROM collector_run_requests ORDER BY id')->fetchAll(PDO::FETCH_ASSOC);
+    testAssert(
+        count($requests) === 1 && $requests[0]['method'] === 'GET' && $requests[0]['path'] === '/live'
+            && (int)$requests[0]['http_code'] === 200 && $requests[0]['outcome'] === 'success',
+        'One-shot request log should store the endpoint and result without query values.'
+    );
     unset($onceDb);
     echo "PASS: one-shot collector runs a single cron cycle and exits\n";
 

@@ -43,6 +43,20 @@ try {
     )');
     $db->prepare('INSERT INTO collector_runs (started_at, completed_at, status, api_requests) VALUES (?, ?, ?, ?)')
         ->execute([$now - 60, $now, 'completed', 2]);
+    $runId = (int)$db->lastInsertId();
+    $db->exec('CREATE TABLE collector_run_requests (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        run_id INTEGER NOT NULL,
+        requested_at INTEGER NOT NULL,
+        method TEXT NOT NULL,
+        path TEXT NOT NULL,
+        http_code INTEGER NOT NULL,
+        duration_ms INTEGER NOT NULL,
+        outcome TEXT NOT NULL
+    )');
+    $db->prepare('INSERT INTO collector_run_requests
+        (run_id, requested_at, method, path, http_code, duration_ms, outcome) VALUES (?, ?, ?, ?, ?, ?, ?)')
+        ->execute([$runId, $now - 60, 'GET', '/live', 200, 125, 'success']);
 
     $match = [
         'match_id' => 101,
@@ -85,7 +99,16 @@ try {
     testAssertContains(number_format(7), $html, 'Dashboard should render today’s API usage.');
     testAssertContains('Recent collector runs', $html, 'Dashboard should show the collector run log.');
     testAssertContains('2 API requests', $html, 'Dashboard should show the request count for a collector run.');
+    testAssertContains('run.php?id=' . $runId, $html, 'Dashboard should link to collector run details.');
     echo "PASS: dashboard summary and pagination\n";
+
+    [$status, $html] = testHttpRequest($baseUrl, 'run.php?id=' . $runId, $cookieJar);
+    testAssert($status === 200, 'Collector run detail should return HTTP 200.');
+    testAssertContains('GET', $html, 'Collector run detail should show the request method.');
+    testAssertContains('/live', $html, 'Collector run detail should show the endpoint path.');
+    testAssertContains('125 ms', $html, 'Collector run detail should show request duration.');
+    testAssert(!str_contains($html, 'api_key'), 'Collector run detail should not reveal API query values.');
+    echo "PASS: collector run request details hide query values\n";
 
     [, $html] = testHttpRequest($baseUrl, 'index.php?q=101', $cookieJar);
     testAssertContains('data-search="101 parsed"', $html, 'Dashboard search should include the matching ID.');

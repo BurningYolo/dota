@@ -53,6 +53,7 @@ $pollSeconds = (int)(getenv('POLL_SECONDS') ?: 30);
 $minInterval = (float)(getenv('MIN_INTERVAL') ?: 1.1);
 $dailyBudget = (int)(getenv('DAILY_BUDGET') ?: 0);
 $apiRequestCount = 0;
+$collectorRunId = null;
 $dataDir     = rtrim((string)(getenv('DATA_DIR') ?: __DIR__ . '/data'), '/');
 // Optional filters, comma-separated ints (empty = no filter), e.g. GAME_MODES=22 LOBBY_TYPES=7
 $gameModes   = array_values(array_filter(array_map('intval', explode(',', (string)(getenv('GAME_MODES') ?: '')))));
@@ -135,7 +136,7 @@ function loadCollectorSettings(): void
 /** Returns [httpCode, body|null]. code 0 = not sent (budget) or network error. */
 function api(string $method, string $path, array $query = []): array
 {
-    global $apiBaseUrl, $apiKey, $minInterval, $dailyBudget, $db, $apiRequestCount;
+    global $apiBaseUrl, $apiKey, $minInterval, $dailyBudget, $db, $apiRequestCount, $collectorRunId;
     static $last = 0.0;
 
     $day = gmdate('Y-m-d');
@@ -161,6 +162,8 @@ function api(string $method, string $path, array $query = []): array
         CURLOPT_CUSTOMREQUEST  => $method,
         CURLOPT_USERAGENT      => 'dota-research-collector/1.0',
     ]);
+    $requestedAt = time();
+    $requestStarted = microtime(true);
     $body = curl_exec($ch);
     $code = (int)curl_getinfo($ch, CURLINFO_HTTP_CODE);
     curl_close($ch);
@@ -169,6 +172,22 @@ function api(string $method, string $path, array $query = []): array
 
     $db->exec("INSERT INTO usage (day, calls) VALUES ('$day', 1)
                ON CONFLICT(day) DO UPDATE SET calls = calls + 1");
+
+    if ($collectorRunId !== null) {
+        $outcome = $body === false ? 'transport_error' : ($code >= 200 && $code < 400 ? 'success' : 'http_error');
+        $request = $db->prepare('INSERT INTO collector_run_requests
+            (run_id, requested_at, method, path, http_code, duration_ms, outcome)
+            VALUES (?, ?, ?, ?, ?, ?, ?)');
+        $request->execute([
+            $collectorRunId,
+            $requestedAt,
+            strtoupper($method),
+            $path,
+            $code,
+            (int)round((microtime(true) - $requestStarted) * 1000),
+            $outcome,
+        ]);
+    }
 
     if ($code === 429) {
         logm('429 rate limited, sleeping 60s');
@@ -366,9 +385,20 @@ if ($once) {
         status TEXT NOT NULL,
         api_requests INTEGER NOT NULL DEFAULT 0
     )');
+    $db->exec('CREATE TABLE IF NOT EXISTS collector_run_requests (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        run_id INTEGER NOT NULL,
+        requested_at INTEGER NOT NULL,
+        method TEXT NOT NULL,
+        path TEXT NOT NULL,
+        http_code INTEGER NOT NULL,
+        duration_ms INTEGER NOT NULL,
+        outcome TEXT NOT NULL
+    )');
     $run = $db->prepare("INSERT INTO collector_runs (started_at, status) VALUES (?, 'running')");
     $run->execute([time()]);
     $runId = (int)$db->lastInsertId();
+    $collectorRunId = $runId;
 
     try {
         loadCollectorSettings();
