@@ -12,7 +12,8 @@ declare(strict_types=1);
  *  4. Requests a replay parse (POST /request/<id>) once, then re-fetches later
  *     to replace the raw JSON with the parsed version (per-minute gold/xp arrays).
  *
- * Usage:   php script.php
+ * Usage:   php script.php [--once]
+ *          Without --once the collector runs continuously; use --once with cron.
  * Env:     OPENDOTA_API_KEY  optional key (higher limits)
  *          OPENDOTA_BASE_URL optional API root (defaults to OpenDota)
  *          MIN_MMR           default 5000
@@ -29,6 +30,16 @@ declare(strict_types=1);
 const MISSES_TO_END = 3;       // consecutive polls absent from /live => ended
 const MAX_FETCH_ATTEMPTS = 8;  // for the first raw fetch
 const MAX_PARSE_ATTEMPTS = 6;  // for the parsed re-fetch
+
+$once = false;
+foreach (array_slice($argv ?? [], 1) as $argument) {
+    if ($argument === '--once') {
+        $once = true;
+        continue;
+    }
+    fwrite(STDERR, "Usage: php script.php [--once]\n");
+    exit(2);
+}
 
 $apiBaseUrl  = rtrim((string)(getenv('OPENDOTA_BASE_URL') ?: 'https://api.opendota.com/api'), '/');
 $apiKey      = (string)(getenv('OPENDOTA_API_KEY') ?: '');
@@ -49,6 +60,16 @@ foreach ([$dataDir, "$dataDir/final"] as $dir) {
         fwrite(STDERR, "Cannot create $dir\n");
         exit(1);
     }
+}
+
+$collectorLock = fopen($dataDir . '/.collector.lock', 'c');
+if ($collectorLock === false) {
+    fwrite(STDERR, "Could not open collector lock file in $dataDir\n");
+    exit(1);
+}
+if (!flock($collectorLock, LOCK_EX | LOCK_NB)) {
+    fwrite(STDERR, "Another collector process is already running; skipping this cycle.\n");
+    exit(0);
 }
 
 $db = new PDO('sqlite:' . $dataDir . '/collector.sqlite');
@@ -81,8 +102,8 @@ foreach (['last_update INTEGER NOT NULL DEFAULT 0', 'changed_at INTEGER NOT NULL
     } catch (PDOException $e) {
         // column already exists
     }
-    $db->exec("UPDATE matches SET status = 'pending' WHERE status = 'live'");
 }
+$db->exec("UPDATE matches SET status = 'pending' WHERE status = 'live'");
 
 function logm(string $msg): void
 {
@@ -331,7 +352,14 @@ function refetchParsed(): void
 }
 
 loadCollectorSettings();
-logm("Collector started (MIN_MMR=$minMmr, poll={$pollSeconds}s, budget=" . ($dailyBudget === 0 ? 'unlimited' : "$dailyBudget/day") . ')');
+logm("Collector started (mode=" . ($once ? 'one-shot' : 'continuous') . ", MIN_MMR=$minMmr, poll={$pollSeconds}s, budget=" . ($dailyBudget === 0 ? 'unlimited' : "$dailyBudget/day") . ')');
+if ($once) {
+    discoverMatches();
+    fetchEnded();
+    refetchParsed();
+    logm('One-shot collector cycle complete');
+    exit(0);
+}
 while (true) {
     loadCollectorSettings();
     discoverMatches();

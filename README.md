@@ -30,12 +30,19 @@ php -S localhost:8000 -t public
 
 Then open <http://localhost:8000>. The web pages read the sibling `data/` directory. Set `DATA_DIR` if the collector stores its files elsewhere.
 
-The collector remains a separate CLI process:
+The collector remains a separate CLI process. Run it continuously with:
 
 ```powershell
 php script.php
 ```
 
+For cron, run one discovery/fetch/parse cycle and exit:
+
+```powershell
+php script.php --once
+```
+
+The collector lock prevents overlapping continuous or cron runs from making duplicate requests.
 Use **Download all data** on the dashboard or data browser to save a `.tar.gz` archive containing the SQLite database and final match JSON files. Sign in through **Collector settings** first; downloads are disabled until `SETTINGS_PASSWORD_HASH` is configured.
 
 The match report uses local name mappings from [OpenDota's dotaconstants](https://github.com/odota/dotaconstants). Icons load from Valve's Steam CDN. Opening a match report does not call the OpenDota API.

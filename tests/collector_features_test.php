@@ -97,7 +97,7 @@ function waitForMatchState(
 
 function startMockApi(string $root, string $scenario): array
 {
-    $logPath = $root . DIRECTORY_SEPARATOR . "api-$scenario.log";
+    $logPath = $root . DIRECTORY_SEPARATOR . "api-$scenario-" . bin2hex(random_bytes(3)) . '.log';
     [$process, $url] = testStartServer($root, [
         'MOCK_API_SCENARIO' => $scenario,
         'MOCK_API_LOG' => $logPath,
@@ -109,6 +109,25 @@ $root = testCreateRoot();
 $mockServer = null;
 $collector = null;
 try {
+    $onceData = $root . DIRECTORY_SEPARATOR . 'collector-once';
+    [$mockServer, $mockUrl, $apiLog] = startMockApi($root, 'empty');
+    [$exitCode, $onceOutput, $onceError] = testRunPhp(
+        [__DIR__ . '/../script.php', '--once'],
+        dirname(__DIR__),
+        [
+            'DATA_DIR' => $onceData,
+            'OPENDOTA_BASE_URL' => $mockUrl,
+            'MIN_INTERVAL' => '0.02',
+        ]
+    );
+    testStopProcess($mockServer);
+    $mockServer = null;
+    testAssert($exitCode === 0, 'One-shot collector should exit successfully. ' . $onceError);
+    testAssertContains('mode=one-shot', $onceOutput, 'One-shot collector should identify its mode.');
+    testAssertContains('One-shot collector cycle complete', $onceOutput, 'One-shot collector should finish after one cycle.');
+    testAssert((string)file_get_contents($apiLog) === "GET /live\n", 'One-shot collector should make one discovery request and exit.');
+    echo "PASS: one-shot collector runs a single cron cycle and exits\n";
+
     $liveData = $root . DIRECTORY_SEPARATOR . 'collector-live';
     $db = testCreateDatabase($liveData, [[
         'match_id' => 9107,
