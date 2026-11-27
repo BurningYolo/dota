@@ -310,7 +310,7 @@ function fetchEnded(): void
     global $db, $dataDir;
     $now  = time();
     $rows = $db->query("SELECT match_id, attempts FROM matches
-                        WHERE status = 'ended' AND next_at <= $now LIMIT 5")->fetchAll(PDO::FETCH_ASSOC);
+                        WHERE status = 'ended' AND next_at <= $now LIMIT 15")->fetchAll(PDO::FETCH_ASSOC);
 
     foreach ($rows as $r) {
         $id = (int)$r['match_id'];
@@ -348,7 +348,7 @@ function refetchParsed(): void
     global $db, $dataDir;
     $now  = time();
     $rows = $db->query("SELECT match_id, attempts FROM matches
-                        WHERE status = 'fetched' AND next_at <= $now LIMIT 3")->fetchAll(PDO::FETCH_ASSOC);
+                        WHERE status = 'fetched' AND next_at <= $now LIMIT 10")->fetchAll(PDO::FETCH_ASSOC);
 
     foreach ($rows as $r) {
         $id = (int)$r['match_id'];
