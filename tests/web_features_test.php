@@ -83,10 +83,8 @@ try {
     file_put_contents($dataDir . '/final/101.json', json_encode($match, JSON_THROW_ON_ERROR));
     unset($db);
 
-    $password = 'test-password-for-settings';
     [$server, $baseUrl] = testStartServer($root, [
         'DATA_DIR' => $dataDir,
-        'SETTINGS_PASSWORD_HASH' => password_hash($password, PASSWORD_DEFAULT),
     ], dirname(__DIR__) . '/public');
     $cookieJar = $root . DIRECTORY_SEPARATOR . 'cookies.txt';
 
@@ -131,10 +129,9 @@ try {
     testAssertContains('No file has been saved for this match yet.', $html, 'Data browser should explain missing match files.');
     echo "PASS: SQLite browser, filtering, pagination, and JSON files\n";
 
-    [$status, $body] = testHttpRequest($baseUrl, 'download.php', $cookieJar);
-    testAssert($status === 403, 'Data download should require settings authentication.');
-    testAssertContains('Sign in on the collector settings page', $body, 'Unauthenticated download should explain how to sign in.');
-    echo "PASS: data download access control\n";
+    [$status, $archiveBody] = testHttpRequest($baseUrl, 'download.php', $cookieJar);
+    testAssert($status === 200, 'Data download should be accessible without authentication.');
+    echo "PASS: data download is publicly accessible\n";
 
     [$status, $html] = testHttpRequest($baseUrl, 'match.php?id=101', $cookieJar);
     testAssert($status === 200, 'Match report should return HTTP 200.');
@@ -149,23 +146,11 @@ try {
 
     [$status, $html] = testHttpRequest($baseUrl, 'settings.php', $cookieJar);
     testAssert($status === 200, 'Settings page should return HTTP 200.');
-    testAssertContains('Sign in', $html, 'Settings page should require authentication.');
+    testAssertContains('Collector controls', $html, 'Settings page should expose controls by default.');
     $csrf = extractCsrf($html);
-    [, $html] = testHttpRequest($baseUrl, 'settings.php', $cookieJar, 'POST', [
-        'csrf' => 'invalid-token', 'action' => 'login', 'password' => $password,
-    ]);
-    testAssertContains('Your form session expired.', $html, 'Settings page should reject invalid CSRF tokens.');
-    [, $html] = testHttpRequest($baseUrl, 'settings.php', $cookieJar, 'POST', [
-        'csrf' => $csrf, 'action' => 'login', 'password' => 'wrong-password',
-    ]);
-    testAssertContains('Password did not match.', $html, 'Settings page should reject an incorrect password.');
-    [, $html] = testHttpRequest($baseUrl, 'settings.php', $cookieJar, 'POST', [
-        'csrf' => $csrf, 'action' => 'login', 'password' => $password,
-    ]);
-    testAssertContains('Collector controls', $html, 'Correct settings password should unlock controls.');
 
     [$status, $archiveBody] = testHttpRequest($baseUrl, 'download.php', $cookieJar);
-    testAssert($status === 200, 'Authenticated data download should return HTTP 200.');
+    testAssert($status === 200, 'Data download should return HTTP 200.');
     $archivePath = $root . DIRECTORY_SEPARATOR . 'download.tar.gz';
     file_put_contents($archivePath, $archiveBody);
     $archive = new PharData($archivePath);
@@ -177,7 +162,7 @@ try {
     $downloadedCount = (int)$downloadedDb->query('SELECT COUNT(*) FROM matches')->fetchColumn();
     testAssert($downloadedCount === 52, 'Downloaded SQLite file should be a valid copy of the collector database.');
     unset($downloadedDb, $archive);
-    echo "PASS: authenticated download archive includes SQLite and match files\n";
+    echo "PASS: download archive includes SQLite and match files\n";
 
     [, $html] = testHttpRequest($baseUrl, 'settings.php', $cookieJar);
     $csrf = extractCsrf($html);
@@ -202,19 +187,12 @@ try {
     testAssert($savedSettings['daily_budget'] === '250', 'Daily budget should persist in SQLite.');
     unset($db);
 
-    $csrf = extractCsrf($html);
-    [, $html] = testHttpRequest($baseUrl, 'settings.php', $cookieJar, 'POST', [
-        'csrf' => $csrf, 'action' => 'logout',
-    ]);
-    testAssertContains('Signed out.', $html, 'Settings logout should end the authenticated session.');
-    testAssertContains('Sign in', $html, 'Settings logout should return to the sign-in form.');
-    echo "PASS: settings authentication, validation, persistence, and logout\n";
+    echo "PASS: settings validation and persistence\n";
 
     $emptyServer = null;
     try {
         [$emptyServer, $emptyUrl] = testStartServer($root, [
             'DATA_DIR' => $root . DIRECTORY_SEPARATOR . 'empty-data',
-            'SETTINGS_PASSWORD_HASH' => '',
         ], dirname(__DIR__) . '/public');
         $emptyCookieJar = $root . DIRECTORY_SEPARATOR . 'empty-cookies.txt';
         [, $html] = testHttpRequest($emptyUrl, 'index.php', $emptyCookieJar);
@@ -222,11 +200,7 @@ try {
         [, $html] = testHttpRequest($emptyUrl, 'data.php', $emptyCookieJar);
         testAssertContains('Collector database not found yet.', $html, 'Data browser should explain that its database is missing.');
         [, $html] = testHttpRequest($emptyUrl, 'settings.php', $emptyCookieJar);
-        $csrf = extractCsrf($html);
-        [, $html] = testHttpRequest($emptyUrl, 'settings.php', $emptyCookieJar, 'POST', [
-            'csrf' => $csrf, 'action' => 'login', 'password' => 'any-password',
-        ]);
-        testAssertContains('Settings password is not configured on the server.', $html, 'Settings should explain when no password is configured.');
+        testAssertContains('Settings unavailable', $html, 'Settings should explain when the database is missing.');
         echo "PASS: web pages explain missing database and settings configuration\n";
     } finally {
         if ($emptyServer !== null) {

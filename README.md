@@ -43,7 +43,7 @@ php script.php --once
 ```
 
 The collector lock prevents overlapping continuous or cron runs from making duplicate requests.
-Use **Download all data** on the dashboard or data browser to save a `.tar.gz` archive containing the SQLite database and final match JSON files. Sign in through **Collector settings** first; downloads are disabled until `SETTINGS_PASSWORD_HASH` is configured.
+Use **Download all data** on the dashboard or data browser to save a `.tar.gz` archive containing the SQLite database and final match JSON files.
 
 The match report uses local name mappings from [OpenDota's dotaconstants](https://github.com/odota/dotaconstants). Icons load from Valve's Steam CDN. Opening a match report does not call the OpenDota API.
 

@@ -4,26 +4,6 @@ declare(strict_types=1);
 require_once __DIR__ . '/data_dir.php';
 $dataDir = appDataDir();
 $dbPath = $dataDir . '/collector.sqlite';
-$passwordHash = (string)(getenv('SETTINGS_PASSWORD_HASH') ?: '');
-
-session_name('dota_observer_settings');
-session_set_cookie_params([
-    'httponly' => true,
-    'secure' => !empty($_SERVER['HTTPS']) && $_SERVER['HTTPS'] !== 'off',
-    'samesite' => 'Lax',
-    'path' => '/',
-]);
-session_start();
-
-if ($passwordHash === '' || empty($_SESSION['settings_authenticated'])) {
-    http_response_code(403);
-    header('Content-Type: text/plain; charset=utf-8');
-    echo $passwordHash === ''
-        ? "Data downloads are disabled until a settings password is configured on the server.\n"
-        : "Sign in on the collector settings page before downloading data.\n";
-    exit;
-}
-
 if (!is_file($dbPath)) {
     http_response_code(503);
     header('Content-Type: text/plain; charset=utf-8');

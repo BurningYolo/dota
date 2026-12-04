@@ -4,7 +4,6 @@ declare(strict_types=1);
 require_once __DIR__ . '/data_dir.php';
 $dataDir = appDataDir();
 $dbPath = $dataDir . '/collector.sqlite';
-$passwordHash = (string)(getenv('SETTINGS_PASSWORD_HASH') ?: '');
 session_name('dota_observer_settings');
 session_set_cookie_params([
     'httponly' => true,
@@ -26,7 +25,6 @@ function csrfToken(): string
 
 $error = null;
 $notice = null;
-$authenticated = !empty($_SESSION['settings_authenticated']);
 $db = null;
 $settings = [
     'min_mmr' => '5000',
@@ -35,7 +33,7 @@ $settings = [
     'daily_budget' => '0',
 ];
 
-if ($passwordHash !== '' && is_file($dbPath)) {
+if (is_file($dbPath)) {
     try {
         $db = new PDO('sqlite:' . $dbPath);
         $db->setAttribute(PDO::ATTR_ERRMODE, PDO::ERRMODE_EXCEPTION);
@@ -50,23 +48,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     $submittedToken = (string)($_POST['csrf'] ?? '');
     if (!hash_equals(csrfToken(), $submittedToken)) {
         $error = 'Your form session expired. Reload the page and try again.';
-    } elseif ((string)($_POST['action'] ?? '') === 'login') {
-        $password = (string)($_POST['password'] ?? '');
-        if ($passwordHash !== '' && password_verify($password, $passwordHash)) {
-            session_regenerate_id(true);
-            $_SESSION['settings_authenticated'] = true;
-            $_SESSION['csrf'] = bin2hex(random_bytes(32));
-            $authenticated = true;
-            $notice = 'Signed in.';
-        } else {
-            $error = $passwordHash === '' ? 'Settings password is not configured on the server.' : 'Password did not match.';
-        }
-    } elseif ((string)($_POST['action'] ?? '') === 'logout' && $authenticated) {
-        $_SESSION = [];
-        session_regenerate_id(true);
-        $authenticated = false;
-        $notice = 'Signed out.';
-    } elseif ((string)($_POST['action'] ?? '') === 'save' && $authenticated && $db instanceof PDO) {
+    } elseif ((string)($_POST['action'] ?? '') === 'save' && $db instanceof PDO) {
         $values = [
             'min_mmr' => filter_var($_POST['min_mmr'] ?? null, FILTER_VALIDATE_INT),
             'poll_seconds' => filter_var($_POST['poll_seconds'] ?? null, FILTER_VALIDATE_INT),
@@ -110,14 +92,10 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 <main class="shell">
   <header class="top">
     <a class="brand brand-home" href="index.php" aria-label="Dota Observer home"><div class="mark">D</div><div><div class="eyebrow">Dota Observer</div><div class="title">Collector settings</div></div></a>
-    <nav class="nav"><a href="index.php">Dashboard</a><?php if ($authenticated): ?><form method="post"><input type="hidden" name="csrf" value="<?= h(csrfToken()) ?>"><input type="hidden" name="action" value="logout"><button type="submit">Sign out</button></form><?php endif; ?></nav>
+    <nav class="nav"><a href="index.php">Dashboard</a></nav>
   </header>
   <?php if ($error): ?><div class="alert error"><?= h($error) ?></div><?php elseif ($notice): ?><div class="alert"><?= h($notice) ?></div><?php endif; ?>
-  <?php if (!$authenticated): ?>
-    <section class="panel login"><div class="panelhead"><h1>Sign in</h1><p>Enter the settings password configured on the server.</p></div><div class="inner">
-      <form method="post"><input type="hidden" name="csrf" value="<?= h(csrfToken()) ?>"><input type="hidden" name="action" value="login"><div class="field"><label for="password">Password</label><input id="password" name="password" type="password" autocomplete="current-password" required></div><button class="button" type="submit">Open settings</button></form>
-    </div></section>
-  <?php elseif (!$db instanceof PDO): ?>
+  <?php if (!$db instanceof PDO): ?>
     <section class="panel"><div class="panelhead"><h1>Settings unavailable</h1><p><?= h($error ?? 'The collector database is not ready yet.') ?></p></div></section>
   <?php else: ?>
     <section class="panel"><div class="panelhead"><h1>Collector controls</h1><p>Saved values are picked up automatically on the next collector cycle.</p></div><div class="inner">
