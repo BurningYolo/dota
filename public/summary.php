@@ -7,6 +7,7 @@ require_once __DIR__ . '/includes/match_series.php';
 
 const SUMMARY_BATCH_SIZE = 1000;
 const SUMMARY_CACHE_VERSION = '3';
+const SUMMARY_RECENCY_WINDOW_SECONDS = 7200;
 
 function h(mixed $value): string
 {
@@ -305,45 +306,59 @@ if (!is_file($dbPath)) {
 
         $remainingCount = max(0, count($pending) - count($records));
         $indexedCount = $fileCount - $remainingCount;
-        $matchStats = $db->query("SELECT COUNT(*) AS matches,
+        $summaryCutoff = time() - SUMMARY_RECENCY_WINDOW_SECONDS;
+        $eligibleMatches = 'is_current = 1 AND valid = 1 AND lobby_type = 7 AND file_mtime <= ?';
+        $eligibleJoinedMatches = 'm.is_current = 1 AND m.valid = 1 AND m.lobby_type = 7 AND m.file_mtime <= ?';
+        $matchStatsQuery = $db->prepare("SELECT COUNT(*) AS matches,
                 SUM(CASE WHEN radiant_win = 1 THEN 1 ELSE 0 END) AS radiant_wins,
                 SUM(CASE WHEN radiant_win IS NOT NULL THEN 1 ELSE 0 END) AS results,
                 AVG(CASE WHEN duration > 0 THEN duration END) AS avg_duration
-            FROM summary_matches WHERE is_current = 1 AND valid = 1 AND lobby_type = 7")->fetch(PDO::FETCH_ASSOC) ?: $matchStats;
+            FROM summary_matches WHERE $eligibleMatches");
+        $matchStatsQuery->execute([$summaryCutoff]);
+        $matchStats = $matchStatsQuery->fetch(PDO::FETCH_ASSOC) ?: $matchStats;
         $matchStats['matches'] = (int)($matchStats['matches'] ?? 0);
         $matchStats['radiant_wins'] = (int)($matchStats['radiant_wins'] ?? 0);
         $matchStats['results'] = (int)($matchStats['results'] ?? 0);
         $matchStats['dire_wins'] = $matchStats['results'] - $matchStats['radiant_wins'];
-        $rankedTimeSeriesStats = $db->query("SELECT COUNT(*) AS matches,
-                SUM(CASE WHEN s.is_current = 1 AND s.has_time_series = 1 THEN 1 ELSE 0 END) AS available
-            FROM matches m LEFT JOIN summary_matches s ON s.match_id = m.match_id
-            WHERE m.lobby_type = 7")->fetch(PDO::FETCH_ASSOC) ?: $rankedTimeSeriesStats;
+        $rankedTimeSeriesQuery = $db->prepare("SELECT COUNT(*) AS matches,
+                SUM(CASE WHEN has_time_series = 1 THEN 1 ELSE 0 END) AS available
+            FROM summary_matches WHERE $eligibleMatches");
+        $rankedTimeSeriesQuery->execute([$summaryCutoff]);
+        $rankedTimeSeriesStats = $rankedTimeSeriesQuery->fetch(PDO::FETCH_ASSOC) ?: $rankedTimeSeriesStats;
         $rankedTimeSeriesStats['matches'] = (int)$rankedTimeSeriesStats['matches'];
         $rankedTimeSeriesStats['available'] = (int)($rankedTimeSeriesStats['available'] ?? 0);
         $rankedTimeSeriesStats['missing'] = $rankedTimeSeriesStats['matches'] - $rankedTimeSeriesStats['available'];
         $timeSeriesCoverageReady = $error === null && $remainingCount === 0;
-        $totalHeroPicks = (int)$db->query('SELECT COUNT(*) FROM summary_players p
+        $totalHeroPicksQuery = $db->prepare("SELECT COUNT(*) FROM summary_players p
             JOIN summary_matches m ON m.match_id = p.match_id
-            WHERE m.is_current = 1 AND m.valid = 1 AND m.lobby_type = 7')->fetchColumn();
-        $heroStats = $db->query('SELECT p.hero_id, COUNT(*) AS picks,
+            WHERE $eligibleJoinedMatches");
+        $totalHeroPicksQuery->execute([$summaryCutoff]);
+        $totalHeroPicks = (int)$totalHeroPicksQuery->fetchColumn();
+        $heroStatsQuery = $db->prepare("SELECT p.hero_id, COUNT(*) AS picks,
                 SUM(CASE WHEN p.won = 1 THEN 1 ELSE 0 END) AS wins,
                 SUM(CASE WHEN p.won IS NOT NULL THEN 1 ELSE 0 END) AS games
             FROM summary_players p
             JOIN summary_matches m ON m.match_id = p.match_id
-            WHERE m.is_current = 1 AND m.valid = 1 AND m.lobby_type = 7
-            GROUP BY p.hero_id ORDER BY picks DESC, p.hero_id LIMIT 30')->fetchAll(PDO::FETCH_ASSOC);
-        $itemStats = $db->query('SELECT i.item_id, COUNT(*) AS picks,
+            WHERE $eligibleJoinedMatches
+            GROUP BY p.hero_id ORDER BY picks DESC, p.hero_id LIMIT 30");
+        $heroStatsQuery->execute([$summaryCutoff]);
+        $heroStats = $heroStatsQuery->fetchAll(PDO::FETCH_ASSOC);
+        $itemStatsQuery = $db->prepare("SELECT i.item_id, COUNT(*) AS picks,
                 SUM(CASE WHEN i.won = 1 THEN 1 ELSE 0 END) AS wins,
                 SUM(CASE WHEN i.won IS NOT NULL THEN 1 ELSE 0 END) AS games
             FROM summary_player_items i
             JOIN summary_matches m ON m.match_id = i.match_id
-            WHERE m.is_current = 1 AND m.valid = 1 AND m.lobby_type = 7
-            GROUP BY i.item_id ORDER BY picks DESC, i.item_id LIMIT 30')->fetchAll(PDO::FETCH_ASSOC);
-        $modeStats = $db->query('SELECT lobby_type, game_mode, COUNT(*) AS matches,
+            WHERE $eligibleJoinedMatches
+            GROUP BY i.item_id ORDER BY picks DESC, i.item_id LIMIT 30");
+        $itemStatsQuery->execute([$summaryCutoff]);
+        $itemStats = $itemStatsQuery->fetchAll(PDO::FETCH_ASSOC);
+        $modeStatsQuery = $db->prepare("SELECT lobby_type, game_mode, COUNT(*) AS matches,
                 SUM(CASE WHEN radiant_win = 1 THEN 1 ELSE 0 END) AS radiant_wins,
                 SUM(CASE WHEN radiant_win IS NOT NULL THEN 1 ELSE 0 END) AS results
-            FROM summary_matches WHERE is_current = 1 AND valid = 1 AND lobby_type = 7
-            GROUP BY lobby_type, game_mode ORDER BY matches DESC LIMIT 20')->fetchAll(PDO::FETCH_ASSOC);
+            FROM summary_matches WHERE $eligibleMatches
+            GROUP BY lobby_type, game_mode ORDER BY matches DESC LIMIT 20");
+        $modeStatsQuery->execute([$summaryCutoff]);
+        $modeStats = $modeStatsQuery->fetchAll(PDO::FETCH_ASSOC);
     } catch (PDOException $e) {
         if ($db instanceof PDO && $db->inTransaction()) $db->rollBack();
         $error = 'Could not build the summary. Check that the collector database is writable and the data directory is available.';
@@ -403,7 +418,7 @@ $refresh = $error === null && $remainingCount > 0;
     <div><a href="index.php">← Dashboard</a><h1>Match summary</h1></div>
     <nav class="nav"><a href="data.php">Browse data</a><a href="usage.php">API usage</a></nav>
   </header>
-  <p class="intro">All match, hero, item, and mode statistics below use ranked matches only (lobby type 7). No additional API calls are made.</p>
+  <p class="intro">All statistics use ranked matches only (lobby type 7) and include every indexed final match file saved at least 2 hours ago. Files saved more recently are excluded so their data can settle. No additional API calls are made.</p>
   <?php if ($error !== null): ?><div class="notice"><?= h($error) ?></div><?php endif; ?>
   <?php if ($refresh): ?><div class="notice">Building the summary cache: <?= number_format($indexedCount) ?> of <?= number_format($fileCount) ?> saved files processed. This page will refresh automatically.</div><?php endif; ?>
   <section class="cards">
@@ -416,9 +431,9 @@ $refresh = $error === null && $remainingCount > 0;
   <section class="panel">
     <h2>Ranked time-series coverage</h2>
     <?php if ($timeSeriesCoverageReady): ?>
-      <div class="hint"><?= number_format($rankedTimeSeriesStats['available']) ?> of <?= number_format($rankedTimeSeriesStats['matches']) ?> tracked ranked matches have graphable time-series data.</div>
+      <div class="hint"><?= number_format($rankedTimeSeriesStats['available']) ?> of <?= number_format($rankedTimeSeriesStats['matches']) ?> eligible ranked final matches have graphable time-series data.</div>
       <div class="value"><?= h(percent($rankedTimeSeriesStats['available'], $rankedTimeSeriesStats['matches'])) ?></div>
-      <div class="hint"><?= number_format($rankedTimeSeriesStats['missing']) ?> have no graphable series in the saved final match data. Per-match availability is shown on the dashboard.</div>
+      <div class="hint"><?= number_format($rankedTimeSeriesStats['missing']) ?> eligible matches have no graphable series in the saved final match data. Per-match availability for all tracked matches is shown on the dashboard.</div>
     <?php elseif ($error !== null): ?>
       <div class="value">—</div><div class="hint">Could not determine graph availability from saved match files.</div>
     <?php else: ?>

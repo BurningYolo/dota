@@ -93,7 +93,26 @@ try {
         unset($rankedPlayer['gold_t'], $rankedPlayer['xp_t']);
     }
     unset($rankedPlayer);
-    file_put_contents($dataDir . '/final/103.json', json_encode($rankedMatch, JSON_THROW_ON_ERROR));
+    $oldMatchPath = $dataDir . '/final/103.json';
+    file_put_contents($oldMatchPath, json_encode($rankedMatch, JSON_THROW_ON_ERROR));
+    if (!touch($oldMatchPath, $now - 10800)) {
+        throw new RuntimeException('Could not age the old ranked match fixture.');
+    }
+    for ($id = 200; $id < 215; $id++) {
+        $olderMatch = $rankedMatch;
+        $olderMatch['match_id'] = $id;
+        $olderMatchPath = $dataDir . '/final/' . $id . '.json';
+        file_put_contents($olderMatchPath, json_encode($olderMatch, JSON_THROW_ON_ERROR));
+        if (!touch($olderMatchPath, $now - 10800)) {
+            throw new RuntimeException('Could not age an older ranked match fixture.');
+        }
+    }
+    $recentRankedMatch = $rankedMatch;
+    $recentRankedMatch['match_id'] = 104;
+    $recentRankedMatch['radiant_win'] = false;
+    $recentRankedMatch['players'][0]['hero_id'] = 3;
+    $recentRankedMatch['players'][0]['item_0'] = 2;
+    file_put_contents($dataDir . '/final/104.json', json_encode($recentRankedMatch, JSON_THROW_ON_ERROR));
     unset($db);
 
     [$server, $baseUrl] = testStartServer($root, [
@@ -122,25 +141,25 @@ try {
     testAssert($status === 200, 'Match summary page should return HTTP 200.');
     testAssertContains('Radiant win rate', $html, 'Match summary should show Radiant win rate.');
     testAssertContains('Ranked matches analyzed', $html, 'Match summary should label ranked-only match totals.');
-    testAssert(preg_match('/<div class="label">Ranked matches analyzed<\\/div><div class="value">1<\\/div>/', $html) === 1, 'Match summary should exclude unranked final matches from its total.');
-    testAssertContains('1 of 3 tracked ranked matches have graphable time-series data.', $html, 'Match summary should show graph-based ranked time-series coverage.');
-    testAssertContains('33.3%', $html, 'Match summary should show the graph-based ranked time-series percentage.');
+    testAssert(preg_match('/<div class="label">Ranked matches analyzed<\\/div><div class="value">16<\\/div>/', $html) === 1, 'Match summary should include all 16 older ranked matches while excluding recent and unranked matches.');
+    testAssertContains('16 of 16 eligible ranked final matches have graphable time-series data.', $html, 'Match summary should show graph-based time-series coverage for eligible older matches.');
+    testAssertContains('100.0%', $html, 'Match summary should calculate coverage and win rates from eligible older matches only.');
     testAssertContains('100.0%', $html, 'Match summary should calculate the Radiant win rate.');
     testAssertContains('0.0%', $html, 'Match summary should calculate the Dire win rate.');
     testAssertContains('Anti-Mage', $html, 'Match summary should include hero pick totals.');
     testAssertContains('Axe', $html, 'Match summary should include Dire hero picks.');
-    testAssertContains('2 recorded hero picks', $html, 'Hero pick totals should exclude unranked matches.');
+    testAssertContains('32 recorded hero picks', $html, 'Hero pick totals should include all older ranked matches and exclude recent matches.');
     testAssertContains('Blink Dagger', $html, 'Match summary should include item names.');
     testAssertContains('Item win rates', $html, 'Match summary should show item win rates.');
     testAssertContains('50.0%', $html, 'Match summary should calculate item win rate across wins and losses.');
-    testAssert(preg_match('/Blink Dagger.*?<td>2<\\/td><td>1<\\/td><td>2<\\/td><td>50\\.0%/s', $html) === 1, 'Item pick and win totals should exclude unranked matches.');
+    testAssert(preg_match('/Blink Dagger.*?<td>32<\\/td><td>16<\\/td><td>32<\\/td><td>50\\.0%/s', $html) === 1, 'Item pick and win totals should include all older ranked matches and exclude recent matches.');
     testAssertContains('cdn.cloudflare.steamstatic.com/apps/dota2/images/dota_react/heroes/antimage.png', $html, 'Match summary should render hero artwork.');
     testAssertContains('cdn.cloudflare.steamstatic.com/apps/dota2/images/dota_react/items/blink.png', $html, 'Match summary should render item icons.');
     testAssertContains('Ranked All Pick', $html, 'Match summary should show ranked match modes.');
     testAssert(!str_contains($html, 'Unranked All Pick'), 'Match summary should exclude unranked matches.');
     [$status, $dashboardHtml] = testHttpRequest($baseUrl, 'index.php', $cookieJar);
     testAssert($status === 200, 'Dashboard should return HTTP 200 after graph coverage is indexed.');
-    testAssertContains('33.3%', $dashboardHtml, 'Dashboard should show graph-based ranked time-series coverage after indexing.');
+    testAssertContains('66.7%', $dashboardHtml, 'Dashboard should show graph-based ranked time-series coverage for all tracked ranked matches after indexing.');
     $summaryDb = new PDO('sqlite:' . $dataDir . '/collector.sqlite');
     $summaryDb->exec('UPDATE summary_matches SET is_current = 0 WHERE match_id = 101');
     unset($summaryDb);
