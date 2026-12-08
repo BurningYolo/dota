@@ -3,7 +3,7 @@ declare(strict_types=1);
 
 /** Read-only web dashboard for the final-match collector. */
 require_once __DIR__ . '/data_dir.php';
-require_once dirname(__DIR__) . '/mode_labels.php';
+require_once __DIR__ . '/includes/mode_labels.php';
 $dataDir = appDataDir();
 $dbPath = $dataDir . '/collector.sqlite';
 $error = null;

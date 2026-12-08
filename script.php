@@ -6,7 +6,11 @@ if (PHP_SAPI !== 'cli') {
     exit;
 }
 
-require_once __DIR__ . '/mode_labels.php';
+$modeLabelsPath = __DIR__ . '/public/includes/mode_labels.php';
+if (!is_file($modeLabelsPath)) {
+    $modeLabelsPath = __DIR__ . '/includes/mode_labels.php';
+}
+require_once $modeLabelsPath;
 
 /**
  * Dota 2 final-match collector (OpenDota API)
