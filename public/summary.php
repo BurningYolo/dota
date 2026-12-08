@@ -4,7 +4,8 @@ declare(strict_types=1);
 require_once __DIR__ . '/data_dir.php';
 require_once __DIR__ . '/includes/mode_labels.php';
 
-const SUMMARY_BATCH_SIZE = 200;
+const SUMMARY_BATCH_SIZE = 1000;
+const SUMMARY_CACHE_VERSION = '2';
 
 function h(mixed $value): string
 {
@@ -23,6 +24,12 @@ function matchDuration(mixed $seconds): string
     return intdiv($seconds, 60) . ':' . str_pad((string)($seconds % 60), 2, '0', STR_PAD_LEFT);
 }
 
+function summaryImageUrl(mixed $image): string
+{
+    if (!is_string($image) || $image === '' || $image[0] !== '/') return '';
+    return 'https://cdn.cloudflare.steamstatic.com' . strtok($image, '?');
+}
+
 $dataDir = appDataDir();
 $dbPath = $dataDir . '/collector.sqlite';
 $error = null;
@@ -32,8 +39,10 @@ $remainingCount = 0;
 $matchStats = ['matches' => 0, 'radiant_wins' => 0, 'results' => 0, 'avg_duration' => null];
 $totalHeroPicks = 0;
 $heroStats = [];
+$itemStats = [];
 $modeStats = [];
-$heroNames = [];
+$heroAssets = [];
+$itemAssets = [];
 
 $heroesPath = __DIR__ . '/assets/constants/heroes.json';
 if (is_file($heroesPath)) {
@@ -42,8 +51,29 @@ if (is_file($heroesPath)) {
         $heroes = json_decode($heroesJson, true);
         if (is_array($heroes)) {
             foreach ($heroes as $hero) {
-                if (is_array($hero) && isset($hero['id'], $hero['localized_name'])) {
-                    $heroNames[(int)$hero['id']] = (string)$hero['localized_name'];
+                if (is_array($hero) && isset($hero['id'])) {
+                    $heroAssets[(int)$hero['id']] = [
+                        'name' => (string)($hero['localized_name'] ?? 'Unknown hero'),
+                        'image' => summaryImageUrl($hero['img'] ?? $hero['icon'] ?? ''),
+                    ];
+                }
+            }
+        }
+    }
+}
+
+$itemsPath = __DIR__ . '/assets/constants/items.json';
+if (is_file($itemsPath)) {
+    $itemsJson = file_get_contents($itemsPath);
+    if ($itemsJson !== false) {
+        $items = json_decode($itemsJson, true);
+        if (is_array($items)) {
+            foreach ($items as $item) {
+                if (is_array($item) && isset($item['id'])) {
+                    $itemAssets[(int)$item['id']] = [
+                        'name' => (string)($item['dname'] ?? 'Unknown item'),
+                        'image' => summaryImageUrl($item['img'] ?? ''),
+                    ];
                 }
             }
         }
@@ -77,6 +107,25 @@ if (!is_file($dbPath)) {
             won INTEGER,
             PRIMARY KEY (match_id, player_index)
         )');
+        $db->exec('CREATE TABLE IF NOT EXISTS summary_player_items (
+            match_id INTEGER NOT NULL,
+            player_index INTEGER NOT NULL,
+            item_id INTEGER NOT NULL,
+            won INTEGER,
+            PRIMARY KEY (match_id, player_index, item_id)
+        )');
+        $db->exec('CREATE TABLE IF NOT EXISTS summary_meta (
+            key TEXT PRIMARY KEY,
+            value TEXT NOT NULL
+        )');
+
+        $cacheVersion = $db->query("SELECT value FROM summary_meta WHERE key = 'cache_version'")->fetchColumn();
+        if ($cacheVersion !== SUMMARY_CACHE_VERSION) {
+            $db->exec('UPDATE summary_matches SET is_current = 0');
+            $setCacheVersion = $db->prepare("INSERT INTO summary_meta (key, value) VALUES ('cache_version', ?)
+                ON CONFLICT(key) DO UPDATE SET value = excluded.value");
+            $setCacheVersion->execute([SUMMARY_CACHE_VERSION]);
+        }
 
         $files = glob($dataDir . '/final/*.json');
         if ($files === false) {
@@ -168,11 +217,17 @@ if (!is_file($dbPath)) {
                     $won = $record['radiant_win'] === null || $isRadiant === null
                         ? null
                         : (int)($isRadiant === $record['radiant_win']);
+                    $playerItems = [];
+                    for ($slot = 0; $slot < 6; $slot++) {
+                        $itemId = $player['item_' . $slot] ?? null;
+                        if (is_numeric($itemId) && (int)$itemId > 0) $playerItems[(int)$itemId] = true;
+                    }
                     $record['players'][] = [
                         'player_index' => (int)$index,
                         'hero_id' => $heroId,
                         'is_radiant' => $isRadiant,
                         'won' => $won,
+                        'items' => array_keys($playerItems),
                     ];
                 }
             }
@@ -182,9 +237,11 @@ if (!is_file($dbPath)) {
 
         $db->beginTransaction();
         $deletePlayers = $db->prepare('DELETE FROM summary_players WHERE match_id = ?');
+        $deleteItems = $db->prepare('DELETE FROM summary_player_items WHERE match_id = ?');
         $deleteMatch = $db->prepare('DELETE FROM summary_matches WHERE match_id = ?');
         foreach ($removedIds as $matchId) {
             $deletePlayers->execute([$matchId]);
+            $deleteItems->execute([$matchId]);
             $deleteMatch->execute([$matchId]);
         }
         $markStale = $db->prepare('UPDATE summary_matches SET is_current = 0 WHERE match_id = ?');
@@ -200,8 +257,11 @@ if (!is_file($dbPath)) {
                 game_mode = excluded.game_mode, lobby_type = excluded.lobby_type');
         $savePlayer = $db->prepare('INSERT INTO summary_players
             (match_id, player_index, hero_id, is_radiant, won) VALUES (?, ?, ?, ?, ?)');
+        $saveItem = $db->prepare('INSERT INTO summary_player_items
+            (match_id, player_index, item_id, won) VALUES (?, ?, ?, ?)');
         foreach ($records as $record) {
             $deletePlayers->execute([$record['match_id']]);
+            $deleteItems->execute([$record['match_id']]);
             $saveMatch->execute([
                 $record['match_id'],
                 $record['file_mtime'],
@@ -220,6 +280,14 @@ if (!is_file($dbPath)) {
                     $player['is_radiant'],
                     $player['won'],
                 ]);
+                foreach ($player['items'] as $itemId) {
+                    $saveItem->execute([
+                        $record['match_id'],
+                        $player['player_index'],
+                        $itemId,
+                        $player['won'],
+                    ]);
+                }
             }
         }
         $db->commit();
@@ -245,6 +313,13 @@ if (!is_file($dbPath)) {
             JOIN summary_matches m ON m.match_id = p.match_id
             WHERE m.is_current = 1 AND m.valid = 1
             GROUP BY p.hero_id ORDER BY picks DESC, p.hero_id LIMIT 30')->fetchAll(PDO::FETCH_ASSOC);
+        $itemStats = $db->query('SELECT i.item_id, COUNT(*) AS picks,
+                SUM(CASE WHEN i.won = 1 THEN 1 ELSE 0 END) AS wins,
+                SUM(CASE WHEN i.won IS NOT NULL THEN 1 ELSE 0 END) AS games
+            FROM summary_player_items i
+            JOIN summary_matches m ON m.match_id = i.match_id
+            WHERE m.is_current = 1 AND m.valid = 1
+            GROUP BY i.item_id ORDER BY picks DESC, i.item_id LIMIT 30')->fetchAll(PDO::FETCH_ASSOC);
         $modeStats = $db->query('SELECT lobby_type, game_mode, COUNT(*) AS matches,
                 SUM(CASE WHEN radiant_win = 1 THEN 1 ELSE 0 END) AS radiant_wins,
                 SUM(CASE WHEN radiant_win IS NOT NULL THEN 1 ELSE 0 END) AS results
@@ -293,6 +368,10 @@ $refresh = $error === null && $remainingCount > 0;
     table{width:100%;border-collapse:collapse;white-space:nowrap}
     th,td{text-align:left;padding:10px 11px;border-bottom:1px solid #292e32}
     th{font-size:10px;text-transform:uppercase;letter-spacing:.08em;color:#929ba2}
+    .stat-name{display:flex;align-items:center;gap:9px}
+    .stat-image{width:54px;height:34px;object-fit:cover;border-radius:5px;background:#24282b}
+    .item-image{width:34px;height:28px;object-fit:contain;border-radius:5px;background:#24282b}
+    .mode-panel{grid-column:1/-1}
     .notice{padding:12px 15px;border:1px solid #55482c;border-radius:10px;background:#241f15;color:#e5c985;margin-top:16px}
     .empty{color:#929ba2;padding:16px 0}
     @media(max-width:850px){.cards{grid-template-columns:repeat(3,1fr)}.tables{grid-template-columns:1fr}}
@@ -320,13 +399,23 @@ $refresh = $error === null && $remainingCount > 0;
       <h2>Most picked heroes</h2><div class="hint"><?= number_format($totalHeroPicks) ?> recorded hero picks · win rate uses matches with a known result</div>
       <?php if (!$heroStats): ?><div class="empty">No hero pick data is available yet.</div><?php else: ?>
         <div class="table-wrap"><table><thead><tr><th>Hero</th><th>Picks</th><th>Wins</th><th>Win rate</th><th>Pick share</th></tr></thead><tbody>
-        <?php foreach ($heroStats as $hero): $heroId = (int)$hero['hero_id']; $picks = (int)$hero['picks']; $wins = (int)$hero['wins']; $games = (int)$hero['games']; ?>
-          <tr><td><?= h($heroNames[$heroId] ?? "Hero $heroId") ?></td><td><?= number_format($picks) ?></td><td><?= number_format($wins) ?></td><td><?= h(percent($wins, $games)) ?></td><td><?= h(percent($picks, $totalHeroPicks)) ?></td></tr>
+        <?php foreach ($heroStats as $hero): $heroId = (int)$hero['hero_id']; $heroAsset = $heroAssets[$heroId] ?? []; $heroName = $heroAsset['name'] ?? "Hero $heroId"; $picks = (int)$hero['picks']; $wins = (int)$hero['wins']; $games = (int)$hero['games']; ?>
+          <tr><td><span class="stat-name"><?php if (!empty($heroAsset['image'])): ?><img class="stat-image" src="<?= h($heroAsset['image']) ?>" alt="<?= h($heroName) ?>" width="54" height="34" loading="lazy" decoding="async"><?php endif; ?><span><?= h($heroName) ?></span></span></td><td><?= number_format($picks) ?></td><td><?= number_format($wins) ?></td><td><?= h(percent($wins, $games)) ?></td><td><?= h(percent($picks, $totalHeroPicks)) ?></td></tr>
         <?php endforeach; ?>
         </tbody></table></div>
       <?php endif; ?>
     </section>
     <section class="table-panel">
+      <h2>Item win rates</h2><div class="hint">Final six inventory slots · each item counted once per player · rate uses known match results</div>
+      <?php if (!$itemStats): ?><div class="empty">No final inventory item data is available yet.</div><?php else: ?>
+        <div class="table-wrap"><table><thead><tr><th>Item</th><th>Final picks</th><th>Wins</th><th>Result samples</th><th>Win rate</th></tr></thead><tbody>
+        <?php foreach ($itemStats as $item): $itemId = (int)$item['item_id']; $itemAsset = $itemAssets[$itemId] ?? []; $itemName = $itemAsset['name'] ?? "Item $itemId"; $itemImage = $itemAsset['image'] ?? ''; $itemPicks = (int)$item['picks']; $itemWins = (int)$item['wins']; $itemGames = (int)$item['games']; ?>
+          <tr><td><span class="stat-name"><?php if ($itemImage !== ''): ?><img class="item-image" src="<?= h($itemImage) ?>" alt="<?= h($itemName) ?>" width="34" height="28" loading="lazy" decoding="async"><?php endif; ?><span><?= h($itemName) ?></span></span></td><td><?= number_format($itemPicks) ?></td><td><?= number_format($itemWins) ?></td><td><?= number_format($itemGames) ?></td><td><?= h(percent($itemWins, $itemGames)) ?></td></tr>
+        <?php endforeach; ?>
+        </tbody></table></div>
+      <?php endif; ?>
+    </section>
+    <section class="table-panel mode-panel">
       <h2>Match modes</h2><div class="hint">Saved matches grouped by lobby and game mode</div>
       <?php if (!$modeStats): ?><div class="empty">No match mode data is available yet.</div><?php else: ?>
         <div class="table-wrap"><table><thead><tr><th>Mode</th><th>Matches</th><th>Radiant win rate</th><th>Dire win rate</th></tr></thead><tbody>

@@ -74,13 +74,13 @@ try {
         'players' => [
             [
                 'player_slot' => 0, 'isRadiant' => true, 'hero_id' => 1, 'level' => 20,
-                'kills' => 5, 'deaths' => 2, 'assists' => 3, 'gold_t' => [0, 100, 200],
-                'xp_t' => [0, 50, 100], 'item_0' => 0, 'ability_upgrades_arr' => [],
+                'kills' => 5, 'deaths' => 2, 'assists' => 3, 'item_0' => 1, 'gold_t' => [0, 100, 200],
+                'xp_t' => [0, 50, 100], 'ability_upgrades_arr' => [],
             ],
             [
                 'player_slot' => 128, 'isRadiant' => false, 'hero_id' => 2, 'level' => 19,
-                'kills' => 2, 'deaths' => 5, 'assists' => 1, 'gold_t' => [0, 80, 140],
-                'xp_t' => [0, 40, 90], 'item_0' => 0, 'ability_upgrades_arr' => [],
+                'kills' => 2, 'deaths' => 5, 'assists' => 1, 'item_0' => 1, 'gold_t' => [0, 80, 140],
+                'xp_t' => [0, 40, 90], 'ability_upgrades_arr' => [],
             ],
         ],
     ];
@@ -113,6 +113,11 @@ try {
     testAssertContains('0.0%', $html, 'Match summary should calculate the Dire win rate.');
     testAssertContains('Anti-Mage', $html, 'Match summary should include hero pick totals.');
     testAssertContains('Axe', $html, 'Match summary should include Dire hero picks.');
+    testAssertContains('Blink Dagger', $html, 'Match summary should include item names.');
+    testAssertContains('Item win rates', $html, 'Match summary should show item win rates.');
+    testAssertContains('50.0%', $html, 'Match summary should calculate item win rate across wins and losses.');
+    testAssertContains('cdn.cloudflare.steamstatic.com/apps/dota2/images/dota_react/heroes/antimage.png', $html, 'Match summary should render hero artwork.');
+    testAssertContains('cdn.cloudflare.steamstatic.com/apps/dota2/images/dota_react/items/blink.png', $html, 'Match summary should render item icons.');
     testAssertContains('Unranked All Pick', $html, 'Match summary should show named match modes.');
     $summaryDb = new PDO('sqlite:' . $dataDir . '/collector.sqlite');
     $summaryDb->exec('UPDATE summary_matches SET is_current = 0 WHERE match_id = 101');

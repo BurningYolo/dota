@@ -47,7 +47,7 @@ Use **Download all data** on the dashboard or data browser to save a `.tar.gz` a
 
 The collector only discovers ranked matches by default (`LOBBY_TYPES=7`). The Collector settings page lets you choose game modes and lobby types by name; saved filter settings take precedence over the environment defaults.
 Open **API usage** on the dashboard for daily request totals, daily-budget usage, and recorded one-shot endpoint counts. OpenDota does not expose billing totals through the API, so this page does not estimate monetary cost.
-Open **Match summary** to view Radiant/Dire win rates, hero picks and wins, average match duration, and mode totals from saved final matches. The first visit indexes existing files in batches and caches the results locally.
+Open **Match summary** to view Radiant/Dire win rates, hero picks and wins, item win rates with hero/item artwork, average match duration, and mode totals from saved final matches. Item rates are based on items in the final six inventory slots (counted once per player) and matches with known results. The first visit indexes existing files in batches and caches the results locally.
 
 The match report uses local name mappings from [OpenDota's dotaconstants](https://github.com/odota/dotaconstants). Icons load from Valve's Steam CDN. Opening a match report does not call the OpenDota API.
 
