@@ -32,7 +32,7 @@ try {
         'min_mmr' => '5000',
         'poll_seconds' => '30',
         'min_interval' => '1.1',
-        'daily_budget' => '0',
+        'daily_budget' => '10',
     ], [$today => 7, $yesterday => 4]);
     $db->exec('CREATE TABLE collector_runs (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -99,6 +99,14 @@ try {
     testAssertContains('2 API requests', $html, 'Dashboard should show the request count for a collector run.');
     testAssertContains('run.php?id=' . $runId, $html, 'Dashboard should link to collector run details.');
     echo "PASS: dashboard summary and pagination\n";
+
+    [$status, $html] = testHttpRequest($baseUrl, 'usage.php', $cookieJar);
+    testAssert($status === 200, 'API usage page should return HTTP 200.');
+    testAssertContains('7 of 10 calls used today', $html, 'API usage page should show daily budget usage.');
+    testAssertContains('3</div>', $html, 'API usage page should show calls remaining today.');
+    testAssertContains('/live', $html, 'API usage page should show recorded endpoint usage.');
+    testAssertContains('Cost is not estimated here', $html, 'API usage page should not invent billing costs.');
+    echo "PASS: API usage page reports totals and configured budget without inventing costs\n";
 
     [$status, $html] = testHttpRequest($baseUrl, 'run.php?id=' . $runId, $cookieJar);
     testAssert($status === 200, 'Collector run detail should return HTTP 200.');
