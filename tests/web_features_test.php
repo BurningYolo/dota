@@ -20,12 +20,13 @@ try {
     for ($id = 101; $id <= 152; $id++) {
         $matches[] = [
             'match_id' => $id,
-            'status' => $id === 101 ? 'parsed' : ($id === 102 ? 'pending' : 'ended'),
+            'status' => $id === 101 || $id === 103 ? 'parsed'
+                : ($id === 102 ? 'pending' : ($id === 104 ? 'fetched' : ($id === 105 ? 'unparsed' : 'ended'))),
             'avg_mmr' => 6000 + $id,
             'first_seen' => $now - 3600,
             'last_seen' => $now - ($id - 100),
-            'game_mode' => $id === 101 ? 1 : null,
-            'lobby_type' => $id === 101 ? 0 : null,
+            'game_mode' => $id === 101 || $id === 103 ? 1 : null,
+            'lobby_type' => $id === 101 ? 0 : (in_array($id, [103, 104, 105], true) ? 7 : null),
         ];
     }
     $today = gmdate('Y-m-d');
@@ -85,6 +86,10 @@ try {
         ],
     ];
     file_put_contents($dataDir . '/final/101.json', json_encode($match, JSON_THROW_ON_ERROR));
+    $rankedMatch = $match;
+    $rankedMatch['match_id'] = 103;
+    $rankedMatch['lobby_type'] = 7;
+    file_put_contents($dataDir . '/final/103.json', json_encode($rankedMatch, JSON_THROW_ON_ERROR));
     unset($db);
 
     [$server, $baseUrl] = testStartServer($root, [
@@ -104,21 +109,30 @@ try {
     testAssertContains('2 API requests', $html, 'Dashboard should show the request count for a collector run.');
     testAssertContains('run.php?id=' . $runId, $html, 'Dashboard should link to collector run details.');
     testAssertContains('summary.php', $html, 'Dashboard should link to the match summary page.');
+    testAssertContains('Ranked time series', $html, 'Dashboard should summarize ranked time-series availability.');
+    testAssertContains('33.3%', $html, 'Dashboard should show the ranked time-series availability percentage.');
+    testAssert(preg_match('/<tr data-search="103 parsed".*?<td><span class="badge violet">Available<\\/span><\\/td>/s', $html) === 1, 'Dashboard should show per-match time-series availability.');
     echo "PASS: dashboard summary and pagination\n";
 
     [$status, $html] = testHttpRequest($baseUrl, 'summary.php', $cookieJar);
     testAssert($status === 200, 'Match summary page should return HTTP 200.');
     testAssertContains('Radiant win rate', $html, 'Match summary should show Radiant win rate.');
+    testAssertContains('Ranked matches analyzed', $html, 'Match summary should label ranked-only match totals.');
+    testAssert(preg_match('/<div class="label">Ranked matches analyzed<\\/div><div class="value">1<\\/div>/', $html) === 1, 'Match summary should exclude unranked final matches from its total.');
+    testAssertContains('1 of 3 tracked ranked matches have parsed time-series data.', $html, 'Match summary should show ranked time-series coverage.');
     testAssertContains('100.0%', $html, 'Match summary should calculate the Radiant win rate.');
     testAssertContains('0.0%', $html, 'Match summary should calculate the Dire win rate.');
     testAssertContains('Anti-Mage', $html, 'Match summary should include hero pick totals.');
     testAssertContains('Axe', $html, 'Match summary should include Dire hero picks.');
+    testAssertContains('2 recorded hero picks', $html, 'Hero pick totals should exclude unranked matches.');
     testAssertContains('Blink Dagger', $html, 'Match summary should include item names.');
     testAssertContains('Item win rates', $html, 'Match summary should show item win rates.');
     testAssertContains('50.0%', $html, 'Match summary should calculate item win rate across wins and losses.');
+    testAssert(preg_match('/Blink Dagger.*?<td>2<\\/td><td>1<\\/td><td>2<\\/td><td>50\\.0%/s', $html) === 1, 'Item pick and win totals should exclude unranked matches.');
     testAssertContains('cdn.cloudflare.steamstatic.com/apps/dota2/images/dota_react/heroes/antimage.png', $html, 'Match summary should render hero artwork.');
     testAssertContains('cdn.cloudflare.steamstatic.com/apps/dota2/images/dota_react/items/blink.png', $html, 'Match summary should render item icons.');
-    testAssertContains('Unranked All Pick', $html, 'Match summary should show named match modes.');
+    testAssertContains('Ranked All Pick', $html, 'Match summary should show ranked match modes.');
+    testAssert(!str_contains($html, 'Unranked All Pick'), 'Match summary should exclude unranked matches.');
     $summaryDb = new PDO('sqlite:' . $dataDir . '/collector.sqlite');
     $summaryDb->exec('UPDATE summary_matches SET is_current = 0 WHERE match_id = 101');
     unset($summaryDb);

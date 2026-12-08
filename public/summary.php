@@ -37,6 +37,7 @@ $fileCount = 0;
 $indexedCount = 0;
 $remainingCount = 0;
 $matchStats = ['matches' => 0, 'radiant_wins' => 0, 'results' => 0, 'avg_duration' => null];
+$rankedTimeSeriesStats = ['matches' => 0, 'available' => 0, 'missing' => 0];
 $totalHeroPicks = 0;
 $heroStats = [];
 $itemStats = [];
@@ -298,32 +299,38 @@ if (!is_file($dbPath)) {
                 SUM(CASE WHEN radiant_win = 1 THEN 1 ELSE 0 END) AS radiant_wins,
                 SUM(CASE WHEN radiant_win IS NOT NULL THEN 1 ELSE 0 END) AS results,
                 AVG(CASE WHEN duration > 0 THEN duration END) AS avg_duration
-            FROM summary_matches WHERE is_current = 1 AND valid = 1")->fetch(PDO::FETCH_ASSOC) ?: $matchStats;
+            FROM summary_matches WHERE is_current = 1 AND valid = 1 AND lobby_type = 7")->fetch(PDO::FETCH_ASSOC) ?: $matchStats;
         $matchStats['matches'] = (int)($matchStats['matches'] ?? 0);
         $matchStats['radiant_wins'] = (int)($matchStats['radiant_wins'] ?? 0);
         $matchStats['results'] = (int)($matchStats['results'] ?? 0);
         $matchStats['dire_wins'] = $matchStats['results'] - $matchStats['radiant_wins'];
+        $rankedTimeSeriesStats = $db->query("SELECT COUNT(*) AS matches,
+                SUM(CASE WHEN status = 'parsed' THEN 1 ELSE 0 END) AS available
+            FROM matches WHERE lobby_type = 7")->fetch(PDO::FETCH_ASSOC) ?: $rankedTimeSeriesStats;
+        $rankedTimeSeriesStats['matches'] = (int)$rankedTimeSeriesStats['matches'];
+        $rankedTimeSeriesStats['available'] = (int)($rankedTimeSeriesStats['available'] ?? 0);
+        $rankedTimeSeriesStats['missing'] = $rankedTimeSeriesStats['matches'] - $rankedTimeSeriesStats['available'];
         $totalHeroPicks = (int)$db->query('SELECT COUNT(*) FROM summary_players p
             JOIN summary_matches m ON m.match_id = p.match_id
-            WHERE m.is_current = 1 AND m.valid = 1')->fetchColumn();
+            WHERE m.is_current = 1 AND m.valid = 1 AND m.lobby_type = 7')->fetchColumn();
         $heroStats = $db->query('SELECT p.hero_id, COUNT(*) AS picks,
                 SUM(CASE WHEN p.won = 1 THEN 1 ELSE 0 END) AS wins,
                 SUM(CASE WHEN p.won IS NOT NULL THEN 1 ELSE 0 END) AS games
             FROM summary_players p
             JOIN summary_matches m ON m.match_id = p.match_id
-            WHERE m.is_current = 1 AND m.valid = 1
+            WHERE m.is_current = 1 AND m.valid = 1 AND m.lobby_type = 7
             GROUP BY p.hero_id ORDER BY picks DESC, p.hero_id LIMIT 30')->fetchAll(PDO::FETCH_ASSOC);
         $itemStats = $db->query('SELECT i.item_id, COUNT(*) AS picks,
                 SUM(CASE WHEN i.won = 1 THEN 1 ELSE 0 END) AS wins,
                 SUM(CASE WHEN i.won IS NOT NULL THEN 1 ELSE 0 END) AS games
             FROM summary_player_items i
             JOIN summary_matches m ON m.match_id = i.match_id
-            WHERE m.is_current = 1 AND m.valid = 1
+            WHERE m.is_current = 1 AND m.valid = 1 AND m.lobby_type = 7
             GROUP BY i.item_id ORDER BY picks DESC, i.item_id LIMIT 30')->fetchAll(PDO::FETCH_ASSOC);
         $modeStats = $db->query('SELECT lobby_type, game_mode, COUNT(*) AS matches,
                 SUM(CASE WHEN radiant_win = 1 THEN 1 ELSE 0 END) AS radiant_wins,
                 SUM(CASE WHEN radiant_win IS NOT NULL THEN 1 ELSE 0 END) AS results
-            FROM summary_matches WHERE is_current = 1 AND valid = 1
+            FROM summary_matches WHERE is_current = 1 AND valid = 1 AND lobby_type = 7
             GROUP BY lobby_type, game_mode ORDER BY matches DESC LIMIT 20')->fetchAll(PDO::FETCH_ASSOC);
     } catch (PDOException $e) {
         if ($db instanceof PDO && $db->inTransaction()) $db->rollBack();
@@ -384,15 +391,21 @@ $refresh = $error === null && $remainingCount > 0;
     <div><a href="index.php">← Dashboard</a><h1>Match summary</h1></div>
     <nav class="nav"><a href="data.php">Browse data</a><a href="usage.php">API usage</a></nav>
   </header>
-  <p class="intro">Aggregates from locally saved final match data. No additional API calls are made.</p>
+  <p class="intro">All match, hero, item, and mode statistics below use ranked matches only (lobby type 7). No additional API calls are made.</p>
   <?php if ($error !== null): ?><div class="notice"><?= h($error) ?></div><?php endif; ?>
   <?php if ($refresh): ?><div class="notice">Building the summary cache: <?= number_format($indexedCount) ?> of <?= number_format($fileCount) ?> saved files processed. This page will refresh automatically.</div><?php endif; ?>
   <section class="cards">
-    <div class="card"><div class="label">Saved matches analyzed</div><div class="value"><?= number_format($matchStats['matches']) ?></div><div class="hint"><?= number_format($indexedCount) ?> / <?= number_format($fileCount) ?> files indexed</div></div>
+    <div class="card"><div class="label">Ranked matches analyzed</div><div class="value"><?= number_format($matchStats['matches']) ?></div><div class="hint"><?= number_format($indexedCount) ?> / <?= number_format($fileCount) ?> files indexed</div></div>
     <div class="card"><div class="label">Matches with a result</div><div class="value"><?= number_format($matchStats['results']) ?></div></div>
     <div class="card"><div class="label">Radiant win rate</div><div class="value"><?= h($radiantRate) ?></div><div class="hint"><?= number_format($matchStats['radiant_wins']) ?> wins</div></div>
     <div class="card"><div class="label">Dire win rate</div><div class="value"><?= h($direRate) ?></div><div class="hint"><?= number_format($direWins) ?> wins</div></div>
     <div class="card"><div class="label">Average duration</div><div class="value"><?= h(matchDuration($matchStats['avg_duration'])) ?></div></div>
+  </section>
+  <section class="panel">
+    <h2>Ranked time-series coverage</h2>
+    <div class="hint"><?= number_format($rankedTimeSeriesStats['available']) ?> of <?= number_format($rankedTimeSeriesStats['matches']) ?> tracked ranked matches have parsed time-series data.</div>
+    <div class="value"><?= h(percent($rankedTimeSeriesStats['available'], $rankedTimeSeriesStats['matches'])) ?></div>
+    <div class="hint"><?= number_format($rankedTimeSeriesStats['missing']) ?> not available yet or after parsing. Per-match availability is shown on the dashboard.</div>
   </section>
   <div class="tables">
     <section class="table-panel">
