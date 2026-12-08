@@ -111,25 +111,40 @@ $collector = null;
 try {
     $onceData = $root . DIRECTORY_SEPARATOR . 'collector-once';
     [$mockServer, $mockUrl, $apiLog] = startMockApi($root, 'empty');
+    $onceEnvironment = [
+        'DATA_DIR' => $onceData,
+        'OPENDOTA_BASE_URL' => $mockUrl,
+        'MIN_INTERVAL' => '0.02',
+    ];
     [$exitCode, $onceOutput, $onceError] = testRunPhp(
         [__DIR__ . '/../script.php', '--once'],
         dirname(__DIR__),
-        [
-            'DATA_DIR' => $onceData,
-            'OPENDOTA_BASE_URL' => $mockUrl,
-            'MIN_INTERVAL' => '0.02',
-        ]
+        $onceEnvironment
     );
-    testStopProcess($mockServer);
-    $mockServer = null;
     testAssert($exitCode === 0, 'One-shot collector should exit successfully. ' . $onceError);
     testAssertContains('mode=one-shot', $onceOutput, 'One-shot collector should identify its mode.');
     testAssertContains('One-shot collector cycle complete', $onceOutput, 'One-shot collector should finish after one cycle.');
+    testAssertContains('MMR monitor snapshot saved: min=5000, live games=0, meeting minimum=0', $onceOutput, 'One-shot runs should log the configured threshold and live-feed summary.');
     testAssert((string)file_get_contents($apiLog) === "GET /live\n", 'One-shot collector should make one discovery request and exit.');
+    $monitorLog = (string)file_get_contents($onceData . '/mmr-monitor.log');
+    testAssertContains('status=ok min_mmr=5000 live_games=0', $monitorLog, 'MMR monitor should persist a timestamped summary without another API request.');
+    [$secondExitCode, $secondOutput, $secondError] = testRunPhp(
+        [__DIR__ . '/../script.php', '--once'],
+        dirname(__DIR__),
+        $onceEnvironment
+    );
+    testAssert($secondExitCode === 0, 'A following one-shot cycle should complete. ' . $secondError);
+    testAssert(!str_contains($secondOutput, 'MMR monitor snapshot saved'), 'The monitor should not write another entry before 15 minutes elapse.');
+    $monitorLines = file($onceData . '/mmr-monitor.log', FILE_IGNORE_NEW_LINES | FILE_SKIP_EMPTY_LINES);
+    testAssert(is_array($monitorLines) && count($monitorLines) === 1, 'The monitor should persist its 15-minute sampling interval across collector restarts.');
+    testAssert((string)file_get_contents($apiLog) === "GET /live\nGET /live\n", 'Each one-shot cycle should reuse only its existing /live request.');
+    testStopProcess($mockServer);
+    $mockServer = null;
     $onceDb = new PDO('sqlite:' . $onceData . '/collector.sqlite');
     $run = $onceDb->query('SELECT status, api_requests FROM collector_runs ORDER BY id DESC LIMIT 1')->fetch(PDO::FETCH_ASSOC);
     testAssert($run['status'] === 'completed' && (int)$run['api_requests'] === 1, 'One-shot run log should record completion and API request count.');
-    $requests = $onceDb->query('SELECT method, path, http_code, outcome FROM collector_run_requests ORDER BY id')->fetchAll(PDO::FETCH_ASSOC);
+    $requests = $onceDb->query('SELECT method, path, http_code, outcome FROM collector_run_requests
+        WHERE run_id = (SELECT id FROM collector_runs ORDER BY id DESC LIMIT 1) ORDER BY id')->fetchAll(PDO::FETCH_ASSOC);
     testAssert(
         count($requests) === 1 && $requests[0]['method'] === 'GET' && $requests[0]['path'] === '/live'
             && (int)$requests[0]['http_code'] === 200 && $requests[0]['outcome'] === 'success',
@@ -154,6 +169,9 @@ try {
     [$mockServer, $mockUrl, $apiLog] = startMockApi($root, 'live');
     [$collector, $collectorLog] = startCollector($root, $liveData, $mockUrl, ['MIN_MMR' => '6000', 'LOBBY_TYPES' => '']);
     waitForMatchState($collector, $liveData, 9101, 'pending', null, $collectorLog);
+    $liveMonitorLog = (string)file_get_contents($liveData . '/mmr-monitor.log');
+    testAssertContains('min_mmr=6000 live_games=8 measured_mmr=8 meeting_min=6 below_min=2 missing_mmr=0', $liveMonitorLog, 'MMR monitor should count live games on either side of the configured threshold.');
+    testAssertContains('mmr_min=5000 mmr_median=7200 mmr_max=7500', $liveMonitorLog, 'MMR monitor should report the live-feed MMR range and median.');
     $db = new PDO('sqlite:' . $liveData . '/collector.sqlite');
     $db->prepare("UPDATE settings SET value = '5000' WHERE name = 'min_mmr'")->execute();
     unset($db);

@@ -113,6 +113,7 @@ try {
     $recentRankedMatch['players'][0]['hero_id'] = 3;
     $recentRankedMatch['players'][0]['item_0'] = 2;
     file_put_contents($dataDir . '/final/104.json', json_encode($recentRankedMatch, JSON_THROW_ON_ERROR));
+    file_put_contents($dataDir . '/mmr-monitor.log', "2026-12-08T00:00:00Z status=ok min_mmr=3000 live_games=4 measured_mmr=4 meeting_min=3 below_min=1 missing_mmr=0 mmr_min=2500 mmr_median=5000 mmr_max=7000\n");
     unset($db);
 
     [$server, $baseUrl] = testStartServer($root, [
@@ -132,10 +133,17 @@ try {
     testAssertContains('2 API requests', $html, 'Dashboard should show the request count for a collector run.');
     testAssertContains('run.php?id=' . $runId, $html, 'Dashboard should link to collector run details.');
     testAssertContains('summary.php', $html, 'Dashboard should link to the match summary page.');
+    testAssertContains('mmr-log.php', $html, 'Dashboard should link to the MMR monitor log.');
     testAssertContains('Ranked time series', $html, 'Dashboard should summarize ranked time-series availability.');
     testAssertContains('Open Match summary to index graph coverage', $html, 'Dashboard should explain when graph coverage has not been indexed.');
     testAssert(preg_match('/<tr data-search="103 unparsed".*?<td><span class="badge violet">Available<\\/span><\\/td>/s', $html) === 1, 'Dashboard should use graph data rather than collector status for per-match availability.');
     echo "PASS: dashboard summary and pagination\n";
+
+    [$status, $html] = testHttpRequest($baseUrl, 'mmr-log.php', $cookieJar);
+    testAssert($status === 200, 'MMR monitor log page should return HTTP 200.');
+    testAssertContains('MMR monitor log', $html, 'MMR monitor page should render its heading.');
+    testAssertContains('min_mmr=3000', $html, 'MMR monitor page should show the configured MMR threshold.');
+    testAssertContains('mmr_median=5000', $html, 'MMR monitor page should show the sampled MMR summary.');
 
     [$status, $html] = testHttpRequest($baseUrl, 'summary.php', $cookieJar);
     testAssert($status === 200, 'Match summary page should return HTTP 200.');

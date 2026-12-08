@@ -68,6 +68,8 @@ $lobbyTypes  = dotaParseIdList($lobbyTypesSetting !== false && trim($lobbyTypesS
 $skipLeague  = (getenv('INCLUDE_LEAGUE_GAMES') ?: '0') !== '1'; // skip pro/league games by default
 // If a /live entry's last_update_time stops changing for this long, treat the match as ended.
 $staleSeconds = (int)(getenv('STALE_SECONDS') ?: 600);
+const MMR_MONITOR_INTERVAL_SECONDS = 900;
+const MMR_MONITOR_LAST_LOG_SETTING = 'mmr_monitor_last_log_at';
 
 foreach ([$dataDir, "$dataDir/final"] as $dir) {
     if (!is_dir($dir) && !mkdir($dir, 0775, true) && !is_dir($dir)) {
@@ -131,6 +133,72 @@ $db->exec("UPDATE matches SET status = 'pending' WHERE status = 'live'");
 function logm(string $msg): void
 {
     echo '[' . gmdate('H:i:s') . '] ' . $msg . PHP_EOL;
+}
+
+function logMmrMonitor(?array $games, string $status): void
+{
+    global $db, $dataDir, $minMmr;
+
+    $now = time();
+    $lastLogQuery = $db->prepare('SELECT value FROM settings WHERE name = ?');
+    $lastLogQuery->execute([MMR_MONITOR_LAST_LOG_SETTING]);
+    $lastLogAt = (int)($lastLogQuery->fetchColumn() ?: 0);
+    if ($lastLogAt > 0 && $now - $lastLogAt < MMR_MONITOR_INTERVAL_SECONDS) {
+        return;
+    }
+
+    $liveGames = $games === null ? 0 : count($games);
+    $unknownMmr = 0;
+    $eligible = 0;
+    $mmrValues = [];
+    foreach ($games ?? [] as $game) {
+        if (!is_array($game) || !is_numeric($game['average_mmr'] ?? null)) {
+            $unknownMmr++;
+            continue;
+        }
+        $mmr = (int)$game['average_mmr'];
+        $mmrValues[] = $mmr;
+        if ($mmr >= $minMmr) {
+            $eligible++;
+        }
+    }
+    sort($mmrValues, SORT_NUMERIC);
+    $measured = count($mmrValues);
+    $belowMinimum = $measured - $eligible;
+    if ($measured === 0) {
+        $minimum = $median = $maximum = '-';
+    } else {
+        $middle = intdiv($measured, 2);
+        $median = $measured % 2 === 1
+            ? $mmrValues[$middle]
+            : (int)round(($mmrValues[$middle - 1] + $mmrValues[$middle]) / 2);
+        $minimum = $mmrValues[0];
+        $maximum = $mmrValues[$measured - 1];
+    }
+
+    $line = sprintf(
+        "%s status=%s min_mmr=%d live_games=%d measured_mmr=%d meeting_min=%d below_min=%d missing_mmr=%d mmr_min=%s mmr_median=%s mmr_max=%s\n",
+        gmdate('Y-m-d\TH:i:s\Z', $now),
+        $status,
+        $minMmr,
+        $liveGames,
+        $measured,
+        $eligible,
+        $belowMinimum,
+        $unknownMmr,
+        $minimum,
+        $median,
+        $maximum
+    );
+    if (file_put_contents($dataDir . '/mmr-monitor.log', $line, FILE_APPEND | LOCK_EX) === false) {
+        logm('Could not write the MMR monitor log.');
+        return;
+    }
+
+    $saveLogTime = $db->prepare('INSERT INTO settings (name, value) VALUES (?, ?)
+        ON CONFLICT(name) DO UPDATE SET value = excluded.value');
+    $saveLogTime->execute([MMR_MONITOR_LAST_LOG_SETTING, (string)$now]);
+    logm('MMR monitor snapshot saved: min=' . $minMmr . ', live games=' . $liveGames . ', meeting minimum=' . $eligible);
 }
 
 function loadCollectorSettings(): void
@@ -230,14 +298,17 @@ function discoverMatches(): void
 
     [$code, $body] = api('GET', '/live');
     if ($code !== 200 || $body === null) {
+        logMmrMonitor(null, 'api_error_' . $code);
         logm("/live failed (code $code)");
         return;
     }
     $games = json_decode($body, true);
     if (!is_array($games)) {
+        logMmrMonitor(null, 'invalid_response');
         logm('/live returned unexpected JSON');
         return;
     }
+    logMmrMonitor($games, 'ok');
     if (!$loggedKeys && isset($games[0]) && is_array($games[0])) {
         logm('First /live game keys: ' . implode(', ', array_keys($games[0])));
         $loggedKeys = true;
