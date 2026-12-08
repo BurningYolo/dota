@@ -41,6 +41,7 @@ jobs:
             dota-observer:test \
             sh -ec 'php tests/header_home_links_test.php &&
                     php tests/web_features_test.php &&
+                    php tests/cleanup_web_test.php &&
                     php tests/cli_tools_test.php &&
                     php tests/collector_features_test.php'
 

@@ -134,6 +134,7 @@ try {
     testAssertContains('run.php?id=' . $runId, $html, 'Dashboard should link to collector run details.');
     testAssertContains('summary.php', $html, 'Dashboard should link to the match summary page.');
     testAssertContains('mmr-log.php', $html, 'Dashboard should link to the MMR monitor log.');
+    testAssertContains('cleanup.php', $html, 'Dashboard should link to the cleanup page.');
     testAssertContains('Ranked time series', $html, 'Dashboard should summarize ranked time-series availability.');
     testAssertContains('Open Match summary to index graph coverage', $html, 'Dashboard should explain when graph coverage has not been indexed.');
     testAssert(preg_match('/<tr data-search="103 unparsed".*?<td><span class="badge violet">Available<\\/span><\\/td>/s', $html) === 1, 'Dashboard should use graph data rather than collector status for per-match availability.');
