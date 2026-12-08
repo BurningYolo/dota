@@ -55,9 +55,13 @@ $dailyBudget = (int)(getenv('DAILY_BUDGET') ?: 0);
 $apiRequestCount = 0;
 $collectorRunId = null;
 $dataDir     = rtrim((string)(getenv('DATA_DIR') ?: __DIR__ . '/data'), '/');
-// Optional filters, comma-separated ints (empty = no filter), e.g. GAME_MODES=22 LOBBY_TYPES=7
+// Optional filters, comma-separated ints. Lobby type 7 is ranked; use other values to override.
 $gameModes   = array_values(array_filter(array_map('intval', explode(',', (string)(getenv('GAME_MODES') ?: '')))));
-$lobbyTypes  = array_values(array_filter(array_map('intval', explode(',', (string)(getenv('LOBBY_TYPES') ?: '')))));
+$lobbyTypesSetting = getenv('LOBBY_TYPES');
+$lobbyTypes  = array_values(array_filter(array_map(
+    'intval',
+    explode(',', $lobbyTypesSetting !== false && trim($lobbyTypesSetting) !== '' ? $lobbyTypesSetting : '7')
+)));
 $skipLeague  = (getenv('INCLUDE_LEAGUE_GAMES') ?: '0') !== '1'; // skip pro/league games by default
 // If a /live entry's last_update_time stops changing for this long, treat the match as ended.
 $staleSeconds = (int)(getenv('STALE_SECONDS') ?: 600);

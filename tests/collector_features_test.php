@@ -152,7 +152,7 @@ try {
     ]);
     unset($db);
     [$mockServer, $mockUrl, $apiLog] = startMockApi($root, 'live');
-    [$collector, $collectorLog] = startCollector($root, $liveData, $mockUrl, ['MIN_MMR' => '6000']);
+    [$collector, $collectorLog] = startCollector($root, $liveData, $mockUrl, ['MIN_MMR' => '6000', 'LOBBY_TYPES' => '']);
     waitForMatchState($collector, $liveData, 9101, 'pending', null, $collectorLog);
     $db = new PDO('sqlite:' . $liveData . '/collector.sqlite');
     $db->prepare("UPDATE settings SET value = '5000' WHERE name = 'min_mmr'")->execute();
@@ -169,7 +169,7 @@ try {
 
     $db = new PDO('sqlite:' . $liveData . '/collector.sqlite');
     $rows = $db->query('SELECT match_id, status FROM matches ORDER BY match_id')->fetchAll(PDO::FETCH_KEY_PAIR);
-    testAssert($rows === [9101 => 'pending', 9102 => 'pending', 9106 => 'ended', 9107 => 'ended', 9108 => 'pending', 9109 => 'pending'], 'A saved 5000 MMR threshold should discover matches from 5000 up while applying other feed filters.');
+    testAssert($rows === [9101 => 'pending', 9102 => 'pending', 9106 => 'ended', 9107 => 'ended', 9108 => 'pending', 9109 => 'pending'], 'A saved MMR threshold should discover matching ranked games from the live feed.');
     testAssertContains('Minimum MMR updated to 5000', (string)file_get_contents($collectorLog), 'Collector should log when the minimum MMR changes while it is running.');
     testAssert((int)$stale['next_at'] > time(), 'Stale matches should be queued for a delayed final fetch.');
     $missing = $db->query('SELECT misses, next_at FROM matches WHERE match_id = 9107')->fetch(PDO::FETCH_ASSOC);
