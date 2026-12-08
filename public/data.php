@@ -3,6 +3,7 @@ declare(strict_types=1);
 
 /** Read-only browser for collector JSON files and SQLite records. */
 require_once __DIR__ . '/data_dir.php';
+require_once dirname(__DIR__) . '/mode_labels.php';
 $dataDir = appDataDir();
 $dbPath = $dataDir . '/collector.sqlite';
 $error = null;
@@ -97,6 +98,7 @@ $finalError = null;
 if ($matchId !== false && $matchId !== null) {
     [$finalContent, $finalError] = readJsonFile($dataDir . '/final/' . $matchId . '.json');
 }
+$decodedFinal = $finalContent !== null ? json_decode($finalContent, true) : null;
 ?>
 <!doctype html>
 <html lang="en">
@@ -114,15 +116,16 @@ if ($matchId !== false && $matchId !== null) {
 <?php if ($error): ?><div class="alert"><?= h($error) ?></div><?php endif; ?>
 <?php if ($matchId !== false && $matchId !== null): ?>
 <section class="panel"><div class="head"><div><strong>Match <?= h($matchId) ?> · Final JSON</strong></div><div class="tools"><a class="link" href="match.php?id=<?= h($matchId) ?>">Research report →</a><a class="link" href="data.php?table=matches">Back to database</a></div></div><div class="body">
+  <?php if (is_array($decodedFinal) && (isset($decodedFinal['game_mode']) || isset($decodedFinal['lobby_type']))) { ?><div class="hint" style="margin-bottom:12px"><strong>Match mode:</strong> <?= h(dotaMatchModeLabel($decodedFinal['lobby_type'] ?? null, $decodedFinal['game_mode'] ?? null)) ?></div><?php } ?>
   <h2 style="font-size:14px">Final match response <span class="badge">final/<?= h($matchId) ?>.json</span></h2>
-  <?php if ($finalError): ?><div class="empty"><?= h($finalError) ?></div><?php else: $decodedFinal = json_decode((string)$finalContent, true); $prettyFinal = is_array($decodedFinal) ? json_encode($decodedFinal, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE) : $finalContent; ?><pre><?= h($prettyFinal ?: $finalContent) ?></pre><?php endif; ?>
+  <?php if ($finalError): ?><div class="empty"><?= h($finalError) ?></div><?php else: $prettyFinal = is_array($decodedFinal) ? json_encode($decodedFinal, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE) : $finalContent; ?><pre><?= h($prettyFinal ?: $finalContent) ?></pre><?php endif; ?>
 </div></section>
 <?php else: ?>
 <section class="panel"><div class="head"><div><strong>SQLite browser</strong><div class="hint">Read-only · <?= number_format($totalRows) ?> matching rows</div></div>
   <?php if ($tables): ?><form class="filterbar data-filterbar" method="get"><select name="table" aria-label="SQLite table"><?php foreach ($tables as $table): ?><option value="<?= h($table) ?>" <?= $table === $selectedTable ? 'selected' : '' ?>><?= h($table) ?></option><?php endforeach; ?></select><input name="q" value="<?= h($filter) ?>" type="search" placeholder="Filter rows" aria-label="Filter table rows"><select name="per_page" aria-label="Rows per page"><option value="25" <?= $pageSize === 25 ? 'selected' : '' ?>>25 / page</option><option value="50" <?= $pageSize === 50 ? 'selected' : '' ?>>50 / page</option><option value="100" <?= $pageSize === 100 ? 'selected' : '' ?>>100 / page</option></select><button type="submit">Filter</button><a class="reset-link" href="data.php?table=<?= rawurlencode($selectedTable) ?>">Reset</a></form><?php endif; ?>
 </div>
 <?php if ($selectedTable): ?><div class="table-wrap"><table><thead><tr><?php foreach ($columns as $column): ?><th><?= h($column['name']) ?></th><?php endforeach; ?></tr></thead><tbody>
-<?php foreach ($rows as $row): ?><tr><?php foreach ($columns as $column): $value = $row[$column['name']] ?? null; ?><td title="<?= h(is_scalar($value) || $value === null ? (string)$value : json_encode($value)) ?>"><?php if ($selectedTable === 'matches' && $column['name'] === 'match_id' && $value !== null): ?><a class="link" style="padding:3px 7px" href="data.php?match=<?= h($value) ?>"><?= h($value) ?> ↗</a><?php elseif ($value === null): ?><span class="hint">NULL</span><?php else: ?><?= h((string)$value) ?><?php endif; ?></td><?php endforeach; ?></tr><?php endforeach; ?>
+<?php foreach ($rows as $row): ?><tr><?php foreach ($columns as $column): $value = $row[$column['name']] ?? null; ?><td title="<?= h(is_scalar($value) || $value === null ? (string)$value : json_encode($value)) ?>"><?php if ($selectedTable === 'matches' && $column['name'] === 'match_id' && $value !== null): ?><a class="link" style="padding:3px 7px" href="data.php?match=<?= h($value) ?>"><?= h($value) ?> ↗</a><?php elseif ($selectedTable === 'matches' && $column['name'] === 'lobby_type' && $value !== null): ?><?= h(dotaLobbyTypeName($value)) ?><?php elseif ($selectedTable === 'matches' && $column['name'] === 'game_mode' && $value !== null): ?><?= h(dotaGameModeName($value)) ?><?php elseif ($value === null): ?><span class="hint">NULL</span><?php else: ?><?= h((string)$value) ?><?php endif; ?></td><?php endforeach; ?></tr><?php endforeach; ?>
 <?php if (!$rows): ?><tr><td colspan="<?= max(1, count($columns)) ?>" class="empty">This table has no rows.</td></tr><?php endif; ?></tbody></table></div>
 <div class="pager"><span>Page <?= number_format($page) ?> of <?= number_format($pages) ?> · <?= number_format($pageSize) ?> per page</span><span><?php if ($page > 1): ?><a href="<?= h(dataPageUrl($page - 1)) ?>">← Previous</a><?php endif; ?><?php if ($page < $pages): ?> <a href="<?= h(dataPageUrl($page + 1)) ?>">Next →</a><?php endif; ?></span></div>
 <?php else: ?><div class="body empty">No SQLite tables found.</div><?php endif; ?></section>

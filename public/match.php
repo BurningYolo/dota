@@ -3,6 +3,7 @@ declare(strict_types=1);
 
 /** Local parsed-match report. This page reads saved files only; it makes no API requests. */
 require_once __DIR__ . '/data_dir.php';
+require_once dirname(__DIR__) . '/mode_labels.php';
 $dataDir = appDataDir();
 $matchId = filter_var($_GET['id'] ?? null, FILTER_VALIDATE_INT, ['options' => ['min_range' => 1]]);
 $error = null;
@@ -71,6 +72,7 @@ foreach ($players as $i => $player) {
     ];
 }
 $hasAdvantage = is_array($series['advantage']['gold']) && count($series['advantage']['gold']) > 1;
+$matchMode = dotaMatchModeLabel($match['lobby_type'] ?? null, $match['game_mode'] ?? null);
 ?>
 <!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
@@ -84,7 +86,7 @@ $hasAdvantage = is_array($series['advantage']['gold']) && count($series['advanta
 <section class="cards">
   <div class="card"><div class="label">Final score</div><div class="value"><?= h($radiantScore ?? '—') ?> : <?= h($direScore ?? '—') ?></div><div class="subvalue">Radiant : Dire</div></div>
   <div class="card"><div class="label">Duration</div><div class="value"><?= h(fmtTime($duration)) ?></div><div class="subvalue"><?= number_format($duration) ?> seconds</div></div>
-  <div class="card"><div class="label">Game mode</div><div class="value"><?= h($match['game_mode'] ?? '—') ?></div><div class="subvalue">OpenDota mode ID</div></div>
+  <div class="card"><div class="label">Match mode</div><div class="value" style="font-size:16px"><?= h($matchMode) ?></div><div class="subvalue">Lobby and game mode</div></div>
   <div class="card"><div class="label">Patch</div><div class="value"><?= h($match['patch'] ?? '—') ?></div><div class="subvalue">OpenDota patch ID</div></div>
   <div class="card"><div class="label">League</div><div class="value" style="font-size:15px"><?= h($match['league']['name'] ?? $match['leagueid'] ?? 'Public match') ?></div><div class="subvalue"><?= h($match['region'] ?? 'Region unavailable') ?></div></div>
 </section>
@@ -100,7 +102,7 @@ $hasAdvantage = is_array($series['advantage']['gold']) && count($series['advanta
 <?php if (!empty($p['purchase_log']) && is_array($p['purchase_log'])): ?><details style="margin-top:12px"><summary class="hint" style="cursor:pointer">Purchase log · <?= count($p['purchase_log']) ?> events</summary><div class="timeline"><table><thead><tr><th>Game time</th><th>Item</th><th>Cost</th></tr></thead><tbody><?php foreach ($p['purchase_log'] as $purchase): $purchasedKey = (string)($purchase['key'] ?? ''); $purchasedName = $itemsRaw[$purchasedKey]['dname'] ?? ($purchasedKey !== '' ? ucwords(str_replace('_', ' ', $purchasedKey)) : 'Unknown item'); $purchasedImg = iconUrl($itemsRaw[$purchasedKey]['img'] ?? ''); ?><tr><td><?= h(fmtTime($purchase['time'] ?? null)) ?></td><td><?php if ($purchasedImg !== ''): ?><img src="<?= h($purchasedImg) ?>" alt="" width="26" height="20" style="object-fit:contain;vertical-align:middle;margin-right:5px" loading="lazy"><?php endif; ?><?= h($purchasedName) ?></td><td><?= h($purchase['cost'] ?? '—') ?></td></tr><?php endforeach; ?></tbody></table></div></details><?php endif; ?>
 </article><?php endforeach; ?></section><?php endforeach; ?>
 </div></section>
-<section class="panel"><div class="panelhead"><div><strong>Match context</strong><div class="hint">Additional fields useful for research filtering</div></div></div><div class="panelbody"><div class="facts"><?php foreach (['start_time'=>'Start time (Unix)','lobby_type'=>'Lobby type ID','skill'=>'Skill bracket ID','cluster'=>'Server cluster','region'=>'Region ID','human_players'=>'Human players','first_blood_time'=>'First blood time (seconds)','radiant_win'=>'Radiant won','match_seq_num'=>'Match sequence','game_mode'=>'Game mode ID','patch'=>'Patch ID','series_id'=>'Series ID'] as $key=>$label): ?><div class="fact"><b><?= h($label) ?></b><span><?= h(isset($match[$key]) ? (is_bool($match[$key]) ? ($match[$key] ? 'Yes' : 'No') : (is_scalar($match[$key]) ? $match[$key] : json_encode($match[$key]))) : 'Unavailable') ?></span></div><?php endforeach; ?></div></div></section>
+<section class="panel"><div class="panelhead"><div><strong>Match context</strong><div class="hint">Additional fields useful for research filtering</div></div></div><div class="panelbody"><div class="facts"><?php foreach (['start_time'=>'Start time (Unix)','lobby_type'=>'Lobby type','skill'=>'Skill bracket ID','cluster'=>'Server cluster','region'=>'Region ID','human_players'=>'Human players','first_blood_time'=>'First blood time (seconds)','radiant_win'=>'Radiant won','match_seq_num'=>'Match sequence','game_mode'=>'Game mode','patch'=>'Patch ID','series_id'=>'Series ID'] as $key=>$label): $value = $match[$key] ?? null; if ($key === 'lobby_type' && $value !== null) $value = dotaLobbyTypeName($value); elseif ($key === 'game_mode' && $value !== null) $value = dotaGameModeName($value); ?><div class="fact"><b><?= h($label) ?></b><span><?= h(isset($value) ? (is_bool($value) ? ($value ? 'Yes' : 'No') : (is_scalar($value) ? $value : json_encode($value))) : 'Unavailable') ?></span></div><?php endforeach; ?></div></div></section>
 <div class="foot">Loaded from local final JSON · No OpenDota API calls are made. Hero, item, and ability labels come from the bundled local constants; icons load from the Steam CDN.</div>
 <script>
 const matchSeries = <?= jsonText($series) ?>;

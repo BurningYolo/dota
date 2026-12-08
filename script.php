@@ -6,6 +6,8 @@ if (PHP_SAPI !== 'cli') {
     exit;
 }
 
+require_once __DIR__ . '/mode_labels.php';
+
 /**
  * Dota 2 final-match collector (OpenDota API)
  *
@@ -56,12 +58,9 @@ $apiRequestCount = 0;
 $collectorRunId = null;
 $dataDir     = rtrim((string)(getenv('DATA_DIR') ?: __DIR__ . '/data'), '/');
 // Optional filters, comma-separated ints. Lobby type 7 is ranked; use other values to override.
-$gameModes   = array_values(array_filter(array_map('intval', explode(',', (string)(getenv('GAME_MODES') ?: '')))));
+$gameModes   = dotaParseIdList((string)(getenv('GAME_MODES') ?: ''));
 $lobbyTypesSetting = getenv('LOBBY_TYPES');
-$lobbyTypes  = array_values(array_filter(array_map(
-    'intval',
-    explode(',', $lobbyTypesSetting !== false && trim($lobbyTypesSetting) !== '' ? $lobbyTypesSetting : '7')
-)));
+$lobbyTypes  = dotaParseIdList($lobbyTypesSetting !== false && trim($lobbyTypesSetting) !== '' ? $lobbyTypesSetting : '7');
 $skipLeague  = (getenv('INCLUDE_LEAGUE_GAMES') ?: '0') !== '1'; // skip pro/league games by default
 // If a /live entry's last_update_time stops changing for this long, treat the match as ended.
 $staleSeconds = (int)(getenv('STALE_SECONDS') ?: 600);
@@ -93,7 +92,9 @@ $db->exec('CREATE TABLE IF NOT EXISTS matches (
     last_seen  INTEGER,
     misses     INTEGER NOT NULL DEFAULT 0,
     attempts   INTEGER NOT NULL DEFAULT 0,
-    next_at    INTEGER NOT NULL DEFAULT 0
+    next_at    INTEGER NOT NULL DEFAULT 0,
+    game_mode  INTEGER,
+    lobby_type INTEGER
 )');
 $db->exec('CREATE TABLE IF NOT EXISTS usage (day TEXT PRIMARY KEY, calls INTEGER NOT NULL)');
 $db->exec('CREATE TABLE IF NOT EXISTS settings (name TEXT PRIMARY KEY, value TEXT NOT NULL)');
@@ -103,11 +104,18 @@ foreach ([
     'poll_seconds' => (string)$pollSeconds,
     'min_interval' => (string)$minInterval,
     'daily_budget' => (string)$dailyBudget,
+    'game_modes' => implode(',', $gameModes),
+    'lobby_types' => implode(',', $lobbyTypes),
 ] as $name => $value) {
     $seedSetting->execute([$name, $value]);
 }
 // Added later: track the feed's last_update_time and when we last saw it change.
-foreach (['last_update INTEGER NOT NULL DEFAULT 0', 'changed_at INTEGER NOT NULL DEFAULT 0'] as $col) {
+foreach ([
+    'last_update INTEGER NOT NULL DEFAULT 0',
+    'changed_at INTEGER NOT NULL DEFAULT 0',
+    'game_mode INTEGER',
+    'lobby_type INTEGER',
+] as $col) {
     try {
         $db->exec("ALTER TABLE matches ADD COLUMN $col");
     } catch (PDOException $e) {
@@ -123,7 +131,7 @@ function logm(string $msg): void
 
 function loadCollectorSettings(): void
 {
-    global $db, $minMmr, $pollSeconds, $minInterval, $dailyBudget;
+    global $db, $minMmr, $pollSeconds, $minInterval, $dailyBudget, $gameModes, $lobbyTypes;
     static $previousMinMmr = null;
     $settings = $db->query('SELECT name, value FROM settings')->fetchAll(PDO::FETCH_KEY_PAIR);
     $storedMinMmr = max(0, min(15000, (int)($settings['min_mmr'] ?? $minMmr)));
@@ -135,6 +143,10 @@ function loadCollectorSettings(): void
     $pollSeconds = max(10, min(3600, (int)($settings['poll_seconds'] ?? $pollSeconds)));
     $minInterval = max(0.02, min(60.0, (float)($settings['min_interval'] ?? $minInterval)));
     $dailyBudget = max(0, min(1000000, (int)($settings['daily_budget'] ?? $dailyBudget)));
+    $gameModes = dotaParseIdList((string)($settings['game_modes'] ?? implode(',', $gameModes)));
+    $lobbyTypesSetting = trim((string)($settings['lobby_types'] ?? implode(',', $lobbyTypes)));
+    if ($lobbyTypesSetting === '') $lobbyTypesSetting = '7';
+    $lobbyTypes = $lobbyTypesSetting === '*' ? [] : dotaParseIdList($lobbyTypesSetting);
 }
 
 /** Returns [httpCode, body|null]. code 0 = not sent (budget) or network error. */
@@ -240,16 +252,18 @@ function discoverMatches(): void
     $now = time();
     $seen = [];
     $get = $db->prepare('SELECT status, last_update, changed_at FROM matches WHERE match_id = ?');
-    $ins = $db->prepare("INSERT INTO matches (match_id, status, avg_mmr, first_seen, last_seen, last_update, changed_at)
-                         VALUES (?, 'pending', ?, ?, ?, ?, ?)");
-    $insEnded = $db->prepare('INSERT INTO matches (match_id, status, avg_mmr, first_seen, last_seen, last_update, changed_at, next_at)
-                              VALUES (?, \'ended\', ?, ?, ?, ?, ?, ?)');
-    $upd = $db->prepare('UPDATE matches SET last_seen = ?, misses = 0, avg_mmr = ?, last_update = ?, changed_at = ? WHERE match_id = ?');
+    $ins = $db->prepare("INSERT INTO matches (match_id, status, avg_mmr, first_seen, last_seen, last_update, changed_at, game_mode, lobby_type)
+                         VALUES (?, 'pending', ?, ?, ?, ?, ?, ?, ?)");
+    $insEnded = $db->prepare('INSERT INTO matches (match_id, status, avg_mmr, first_seen, last_seen, last_update, changed_at, next_at, game_mode, lobby_type)
+                              VALUES (?, \'ended\', ?, ?, ?, ?, ?, ?, ?, ?)');
+    $upd = $db->prepare('UPDATE matches SET last_seen = ?, misses = 0, avg_mmr = ?, last_update = ?, changed_at = ?, game_mode = ?, lobby_type = ? WHERE match_id = ?');
     $toEnded = $db->prepare("UPDATE matches SET status = 'ended', attempts = 0, next_at = ? WHERE match_id = ?");
 
     foreach ($games as $g) {
         $id  = (int)($g['match_id'] ?? 0);
         $mmr = (int)($g['average_mmr'] ?? 0);
+        $gameMode = is_numeric($g['game_mode'] ?? null) ? (int)$g['game_mode'] : null;
+        $lobbyType = is_numeric($g['lobby_type'] ?? null) ? (int)$g['lobby_type'] : null;
         if ($id <= 0 || $mmr < $minMmr) {
             continue;
         }
@@ -274,16 +288,16 @@ function discoverMatches(): void
             if ($lu > 0 && ($now - $lu) > $staleSeconds) {
                 // Feed entry is already stale (the game stopped updating long ago):
                 // queue the final fetch now instead of polling a dead entry.
-                $insEnded->execute([$id, $mmr, $now, $now, $lu, $now, $now]);
+                $insEnded->execute([$id, $mmr, $now, $now, $lu, $now, $now, $gameMode, $lobbyType]);
                 logm("Match $id already stale in /live (" . intdiv($now - $lu, 60) . ' min); queued for final fetch');
                 continue;
             }
-            $ins->execute([$id, $mmr, $now, $now, $lu, $now]);
+            $ins->execute([$id, $mmr, $now, $now, $lu, $now, $gameMode, $lobbyType]);
             logm("New match discovered $id (avg MMR $mmr)");
         } else {
             $changed   = $lu !== (int)$row['last_update'];
             $changedAt = $changed ? $now : (int)$row['changed_at'];
-            $upd->execute([$now, $mmr, $lu, $changedAt, $id]);
+            $upd->execute([$now, $mmr, $lu, $changedAt, $gameMode, $lobbyType, $id]);
             if (!$changed && ($now - $changedAt) > $staleSeconds) {
                 $toEnded->execute([$now + 60, $id]);
                 logm("Match $id stopped updating for " . intdiv($now - $changedAt, 60) . ' min; queued for final fetch');

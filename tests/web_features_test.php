@@ -24,6 +24,8 @@ try {
             'avg_mmr' => 6000 + $id,
             'first_seen' => $now - 3600,
             'last_seen' => $now - ($id - 100),
+            'game_mode' => $id === 101 ? 1 : null,
+            'lobby_type' => $id === 101 ? 0 : null,
         ];
     }
     $today = gmdate('Y-m-d');
@@ -60,6 +62,8 @@ try {
 
     $match = [
         'match_id' => 101,
+        'lobby_type' => 0,
+        'game_mode' => 1,
         'duration' => 1200,
         'pre_game_duration' => 90,
         'radiant_win' => true,
@@ -94,6 +98,7 @@ try {
     testAssertContains('data-search="101 parsed"', $html, 'Dashboard should render match rows.');
     testAssertContains('52', $html, 'Dashboard should render the fixture match count.');
     testAssertContains('Page 1 of 3', $html, 'Dashboard should paginate its match rows.');
+    testAssertContains('Unranked All Pick', $html, 'Dashboard should render readable lobby and game mode names.');
     testAssertContains(number_format(7), $html, 'Dashboard should render today’s API usage.');
     testAssertContains('Recent collector runs', $html, 'Dashboard should show the collector run log.');
     testAssertContains('2 API requests', $html, 'Dashboard should show the request count for a collector run.');
@@ -128,11 +133,14 @@ try {
     testAssert($status === 200, 'Data browser should return HTTP 200.');
     testAssertContains('SQLite browser', $html, 'Data browser should show the selected SQLite table.');
     testAssertContains('Page 1 of 2', $html, 'Data browser should paginate SQLite rows.');
+    testAssertContains('Unranked</td>', $html, 'SQLite browser should label lobby type IDs.');
+    testAssertContains('All Pick</td>', $html, 'SQLite browser should label game mode IDs.');
     [, $html] = testHttpRequest($baseUrl, 'data.php?table=matches&q=101', $cookieJar);
     testAssertContains('href="data.php?match=101"', $html, 'Data browser match IDs should link to raw match files.');
     testAssert(!str_contains($html, 'href="data.php?match=102"'), 'Data browser filter should exclude unrelated matches.');
     [, $html] = testHttpRequest($baseUrl, 'data.php?match=101', $cookieJar);
     testAssertContains('Radiant Test', $html, 'Data browser should display final match JSON.');
+    testAssertContains('Match mode:</strong> Unranked All Pick', $html, 'Final JSON browser should show the friendly match mode.');
     [, $html] = testHttpRequest($baseUrl, 'data.php?match=9999', $cookieJar);
     testAssertContains('No file has been saved for this match yet.', $html, 'Data browser should explain missing match files.');
     echo "PASS: SQLite browser, filtering, pagination, and JSON files\n";
@@ -146,6 +154,8 @@ try {
     testAssertContains('Radiant Test', $html, 'Match report should render the team names.');
     testAssertContains('Parsed replay data available', $html, 'Match report should recognize parsed time-series data.');
     testAssertContains('Radiant Player 1', $html, 'Match report should render player details.');
+    testAssertContains('Unranked All Pick', $html, 'Match report should render a friendly combined mode label.');
+    testAssertContains('>All Pick</span>', $html, 'Match report context should label game mode IDs.');
     [, $html] = testHttpRequest($baseUrl, 'match.php?id=9999', $cookieJar);
     testAssertContains('No saved final JSON exists for this match yet.', $html, 'Match report should handle missing match data.');
     [, $html] = testHttpRequest($baseUrl, 'match.php?id=invalid', $cookieJar);
@@ -155,6 +165,8 @@ try {
     [$status, $html] = testHttpRequest($baseUrl, 'settings.php', $cookieJar);
     testAssert($status === 200, 'Settings page should return HTTP 200.');
     testAssertContains('Collector controls', $html, 'Settings page should expose controls by default.');
+    testAssertContains('All Pick</label>', $html, 'Settings should offer named game mode filters.');
+    testAssertContains('Ranked</label>', $html, 'Settings should offer named lobby type filters.');
     $csrf = extractCsrf($html);
 
     [$status, $archiveBody] = testHttpRequest($baseUrl, 'download.php', $cookieJar);
@@ -184,6 +196,7 @@ try {
     $validValues = [
         'csrf' => $csrf, 'action' => 'save', 'min_mmr' => '7000',
         'poll_seconds' => '45', 'min_interval' => '0.5', 'daily_budget' => '250',
+        'game_modes' => ['1'], 'lobby_types' => ['7'],
     ];
     [, $html] = testHttpRequest($baseUrl, 'settings.php', $cookieJar, 'POST', $validValues);
     testAssertContains('Settings saved.', $html, 'Valid settings should be saved.');
@@ -193,6 +206,19 @@ try {
     testAssert($savedSettings['poll_seconds'] === '45', 'Polling interval should persist in SQLite.');
     testAssert($savedSettings['min_interval'] === '0.5', 'API interval should persist in SQLite.');
     testAssert($savedSettings['daily_budget'] === '250', 'Daily budget should persist in SQLite.');
+    testAssert($savedSettings['game_modes'] === '1', 'Selected game mode filters should persist in SQLite.');
+    testAssert($savedSettings['lobby_types'] === '7', 'Selected lobby type filters should persist in SQLite.');
+    unset($db);
+
+    $allFilterValues = $validValues;
+    unset($allFilterValues['game_modes'], $allFilterValues['lobby_types']);
+    $allFilterValues['all_game_modes'] = '1';
+    $allFilterValues['all_lobby_types'] = '1';
+    [, $html] = testHttpRequest($baseUrl, 'settings.php', $cookieJar, 'POST', $allFilterValues);
+    testAssertContains('Settings saved.', $html, 'Settings should accept unrestricted mode filters.');
+    $db = new PDO('sqlite:' . $dataDir . '/collector.sqlite');
+    $savedFilters = $db->query("SELECT name, value FROM settings WHERE name IN ('game_modes', 'lobby_types')")->fetchAll(PDO::FETCH_KEY_PAIR);
+    testAssert($savedFilters['game_modes'] === '' && $savedFilters['lobby_types'] === '*', 'All-mode and all-lobby selections should persist as unfiltered settings.');
     unset($db);
 
     echo "PASS: settings validation and persistence\n";

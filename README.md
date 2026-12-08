@@ -45,7 +45,7 @@ php script.php --once
 The collector lock prevents overlapping continuous or cron runs from making duplicate requests.
 Use **Download all data** on the dashboard or data browser to save a `.tar.gz` archive containing the SQLite database and final match JSON files.
 
-The collector only discovers ranked matches by default (`LOBBY_TYPES=7`). Set `LOBBY_TYPES` to other comma-separated lobby type IDs to override this filter.
+The collector only discovers ranked matches by default (`LOBBY_TYPES=7`). The Collector settings page lets you choose game modes and lobby types by name; saved filter settings take precedence over the environment defaults.
 Open **API usage** on the dashboard for daily request totals, daily-budget usage, and recorded one-shot endpoint counts. OpenDota does not expose billing totals through the API, so this page does not estimate monetary cost.
 
 The match report uses local name mappings from [OpenDota's dotaconstants](https://github.com/odota/dotaconstants). Icons load from Valve's Steam CDN. Opening a match report does not call the OpenDota API.

@@ -67,14 +67,16 @@ function testCreateDatabase(string $dataDir, array $matches, array $settings = [
         attempts INTEGER NOT NULL DEFAULT 0,
         next_at INTEGER NOT NULL DEFAULT 0,
         last_update INTEGER NOT NULL DEFAULT 0,
-        changed_at INTEGER NOT NULL DEFAULT 0
+        changed_at INTEGER NOT NULL DEFAULT 0,
+        game_mode INTEGER,
+        lobby_type INTEGER
     )');
     $db->exec('CREATE TABLE usage (day TEXT PRIMARY KEY, calls INTEGER NOT NULL)');
     $db->exec('CREATE TABLE settings (name TEXT PRIMARY KEY, value TEXT NOT NULL)');
 
     $insertMatch = $db->prepare('INSERT INTO matches
-        (match_id, status, avg_mmr, first_seen, last_seen, misses, attempts, next_at, last_update, changed_at)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)');
+        (match_id, status, avg_mmr, first_seen, last_seen, misses, attempts, next_at, last_update, changed_at, game_mode, lobby_type)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)');
     foreach ($matches as $match) {
         $insertMatch->execute([
             $match['match_id'],
@@ -87,6 +89,8 @@ function testCreateDatabase(string $dataDir, array $matches, array $settings = [
             $match['next_at'] ?? 0,
             $match['last_update'] ?? 0,
             $match['changed_at'] ?? 0,
+            $match['game_mode'] ?? null,
+            $match['lobby_type'] ?? null,
         ]);
     }
 

@@ -170,6 +170,8 @@ try {
     $db = new PDO('sqlite:' . $liveData . '/collector.sqlite');
     $rows = $db->query('SELECT match_id, status FROM matches ORDER BY match_id')->fetchAll(PDO::FETCH_KEY_PAIR);
     testAssert($rows === [9101 => 'pending', 9102 => 'pending', 9106 => 'ended', 9107 => 'ended', 9108 => 'pending', 9109 => 'pending'], 'A saved MMR threshold should discover matching ranked games from the live feed.');
+    $trackedMode = $db->query('SELECT game_mode, lobby_type FROM matches WHERE match_id = 9101')->fetch(PDO::FETCH_ASSOC);
+    testAssert((int)$trackedMode['game_mode'] === 22 && (int)$trackedMode['lobby_type'] === 7, 'Collector should persist game mode and lobby type metadata for display.');
     testAssertContains('Minimum MMR updated to 5000', (string)file_get_contents($collectorLog), 'Collector should log when the minimum MMR changes while it is running.');
     testAssert((int)$stale['next_at'] > time(), 'Stale matches should be queued for a delayed final fetch.');
     $missing = $db->query('SELECT misses, next_at FROM matches WHERE match_id = 9107')->fetch(PDO::FETCH_ASSOC);
@@ -194,7 +196,8 @@ try {
     testAssertContains('POST /request/9201', (string)file_get_contents($apiLog), 'Fetched matches should request a replay parse.');
     $db = new PDO('sqlite:' . $fetchData . '/collector.sqlite');
     $columns = $db->query('PRAGMA table_info(matches)')->fetchAll(PDO::FETCH_COLUMN, 1);
-    testAssert(in_array('last_update', $columns, true) && in_array('changed_at', $columns, true), 'Collector should migrate older match databases.');
+    testAssert(in_array('last_update', $columns, true) && in_array('changed_at', $columns, true)
+        && in_array('game_mode', $columns, true) && in_array('lobby_type', $columns, true), 'Collector should migrate older match databases.');
     unset($db);
     echo "PASS: collector fetches ended matches, saves JSON, requests parsing, and migrates schemas\n";
 

@@ -3,6 +3,7 @@ declare(strict_types=1);
 
 /** Read-only web dashboard for the final-match collector. */
 require_once __DIR__ . '/data_dir.php';
+require_once dirname(__DIR__) . '/mode_labels.php';
 $dataDir = appDataDir();
 $dbPath = $dataDir . '/collector.sqlite';
 $error = null;
@@ -71,12 +72,35 @@ if (is_file($dbPath)) {
         $filteredTotal = (int)$countQuery->fetchColumn();
         $matchPages = max(1, (int)ceil($filteredTotal / $pageSize));
         $page = min($page, $matchPages);
-        $rowsQuery = $db->prepare('SELECT match_id, status, avg_mmr, first_seen, last_seen, misses, attempts FROM matches' . $whereSql . ' ORDER BY last_seen DESC LIMIT :limit OFFSET :offset');
+        $matchColumns = $db->query('PRAGMA table_info(matches)')->fetchAll(PDO::FETCH_COLUMN, 1);
+        $modeColumns = in_array('game_mode', $matchColumns, true) && in_array('lobby_type', $matchColumns, true)
+            ? 'game_mode, lobby_type'
+            : 'NULL AS game_mode, NULL AS lobby_type';
+        $rowsQuery = $db->prepare('SELECT match_id, status, avg_mmr, first_seen, last_seen, misses, attempts, ' . $modeColumns . ' FROM matches' . $whereSql . ' ORDER BY last_seen DESC LIMIT :limit OFFSET :offset');
         foreach ($params as $key => $value) $rowsQuery->bindValue($key, $value);
         $rowsQuery->bindValue(':limit', $pageSize, PDO::PARAM_INT);
         $rowsQuery->bindValue(':offset', ($page - 1) * $pageSize, PDO::PARAM_INT);
         $rowsQuery->execute();
         $recent = $rowsQuery->fetchAll(PDO::FETCH_ASSOC);
+        foreach ($recent as &$row) {
+            if ($row['game_mode'] !== null && $row['lobby_type'] !== null) continue;
+            $finalPath = $dataDir . '/final/' . (int)$row['match_id'] . '.json';
+            if (!is_file($finalPath) || !is_readable($finalPath)) continue;
+            $finalJson = file_get_contents($finalPath);
+            if ($finalJson === false) {
+                $error = 'Could not read saved match data to show its mode labels.';
+                continue;
+            }
+            $finalMatch = json_decode($finalJson, true);
+            if (!is_array($finalMatch)) continue;
+            if ($row['game_mode'] === null && is_numeric($finalMatch['game_mode'] ?? null)) {
+                $row['game_mode'] = (int)$finalMatch['game_mode'];
+            }
+            if ($row['lobby_type'] === null && is_numeric($finalMatch['lobby_type'] ?? null)) {
+                $row['lobby_type'] = (int)$finalMatch['lobby_type'];
+            }
+        }
+        unset($row);
         $usage = $db->query('SELECT day, calls FROM usage ORDER BY day DESC LIMIT 7')->fetchAll(PDO::FETCH_ASSOC);
         $hasCollectorRuns = (bool)$db->query("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'collector_runs'")->fetchColumn();
         if ($hasCollectorRuns) {
@@ -139,11 +163,11 @@ $statusColors = ['pending' => 'green', 'ended' => 'amber', 'fetched' => 'blue', 
         <button type="submit">Apply</button><a class="reset-link" href="index.php">Reset</a>
       </form>
     </div>
-      <div class="table-wrap"><table><thead><tr><th>Match ID</th><th>Status</th><th>Avg MMR</th><th>Final JSON</th><th>Last seen</th></tr></thead><tbody id="matches">
+      <div class="table-wrap"><table><thead><tr><th>Match ID</th><th>Status</th><th>Mode</th><th>Avg MMR</th><th>Final JSON</th><th>Last seen</th></tr></thead><tbody id="matches">
       <?php foreach ($recent as $row): $status = (string)$row['status']; $color = $statusColors[$status] ?? ''; ?>
-        <tr data-search="<?= h(strtolower($row['match_id'] . ' ' . $status)) ?>"><td class="id"><a href="match.php?id=<?= h($row['match_id']) ?>" style="color:inherit;text-decoration:none"><?= h($row['match_id']) ?> ↗</a></td><td><span class="badge <?= h($color) ?>"><?= h($status) ?></span></td><td class="mmr"><?= $row['avg_mmr'] === null ? '—' : number_format((int)$row['avg_mmr']) ?></td><td><?= is_file($dataDir . '/final/' . (int)$row['match_id'] . '.json') ? '<span style="color:var(--green)">Saved</span>' : '<span style="color:var(--muted)">Not yet</span>' ?></td><td><?= $row['last_seen'] ? h(gmdate('M j, H:i', (int)$row['last_seen'])) . ' UTC' : '—' ?></td></tr>
+        <tr data-search="<?= h(strtolower($row['match_id'] . ' ' . $status)) ?>"><td class="id"><a href="match.php?id=<?= h($row['match_id']) ?>" style="color:inherit;text-decoration:none"><?= h($row['match_id']) ?> ↗</a></td><td><span class="badge <?= h($color) ?>"><?= h($status) ?></span></td><td><?= h(dotaMatchModeLabel($row['lobby_type'], $row['game_mode'])) ?></td><td class="mmr"><?= $row['avg_mmr'] === null ? '—' : number_format((int)$row['avg_mmr']) ?></td><td><?= is_file($dataDir . '/final/' . (int)$row['match_id'] . '.json') ? '<span style="color:var(--green)">Saved</span>' : '<span style="color:var(--muted)">Not yet</span>' ?></td><td><?= $row['last_seen'] ? h(gmdate('M j, H:i', (int)$row['last_seen'])) . ' UTC' : '—' ?></td></tr>
       <?php endforeach; ?>
-      <?php if (!$recent): ?><tr class="empty-row"><td class="empty" colspan="5"><?= $error ? 'Waiting for collector data.' : 'No matches recorded yet.' ?></td></tr><?php endif; ?>
+      <?php if (!$recent): ?><tr class="empty-row"><td class="empty" colspan="6"><?= $error ? 'Waiting for collector data.' : 'No matches recorded yet.' ?></td></tr><?php endif; ?>
       </tbody></table></div>
     </section>
     <aside class="side">
