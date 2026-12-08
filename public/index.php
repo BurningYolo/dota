@@ -4,6 +4,7 @@ declare(strict_types=1);
 /** Read-only web dashboard for the final-match collector. */
 require_once __DIR__ . '/data_dir.php';
 require_once __DIR__ . '/includes/mode_labels.php';
+require_once __DIR__ . '/includes/match_series.php';
 $dataDir = appDataDir();
 $dbPath = $dataDir . '/collector.sqlite';
 $error = null;
@@ -12,7 +13,7 @@ $recent = [];
 $usage = [];
 $collectorRuns = [];
 $disk = ['final_files' => 0, 'final_bytes' => 0];
-$rankedTimeSeries = ['matches' => 0, 'available' => 0, 'missing' => 0];
+$rankedTimeSeries = ['matches' => 0, 'available' => 0, 'missing' => 0, 'ready' => false];
 $page = max(1, min(100000, (int)($_GET['page'] ?? 1)));
 $filteredTotal = 0;
 $matchPages = 1;
@@ -66,12 +67,6 @@ if (is_file($dbPath)) {
         $db = new PDO('sqlite:' . $dbPath);
         $db->setAttribute(PDO::ATTR_ERRMODE, PDO::ERRMODE_EXCEPTION);
         $summary = $db->query('SELECT status, COUNT(*) AS n FROM matches GROUP BY status')->fetchAll(PDO::FETCH_KEY_PAIR);
-        $rankedTimeSeries = $db->query("SELECT COUNT(*) AS matches,
-                SUM(CASE WHEN status = 'parsed' THEN 1 ELSE 0 END) AS available
-            FROM matches WHERE lobby_type = 7")->fetch(PDO::FETCH_ASSOC) ?: $rankedTimeSeries;
-        $rankedTimeSeries['matches'] = (int)$rankedTimeSeries['matches'];
-        $rankedTimeSeries['available'] = (int)($rankedTimeSeries['available'] ?? 0);
-        $rankedTimeSeries['missing'] = $rankedTimeSeries['matches'] - $rankedTimeSeries['available'];
         $where = [];
         $params = [];
         if ($searchQuery !== '') { $where[] = 'CAST(match_id AS TEXT) LIKE :query'; $params[':query'] = '%' . $searchQuery . '%'; }
@@ -95,16 +90,17 @@ if (is_file($dbPath)) {
         $rowsQuery->execute();
         $recent = $rowsQuery->fetchAll(PDO::FETCH_ASSOC);
         foreach ($recent as &$row) {
-            if ($row['game_mode'] !== null && $row['lobby_type'] !== null) continue;
+            $row['has_time_series'] = false;
             $finalPath = $dataDir . '/final/' . (int)$row['match_id'] . '.json';
             if (!is_file($finalPath) || !is_readable($finalPath)) continue;
             $finalJson = file_get_contents($finalPath);
             if ($finalJson === false) {
-                $error = 'Could not read saved match data to show its mode labels.';
+                $error = 'Could not read saved match data to show its mode labels and graph availability.';
                 continue;
             }
             $finalMatch = json_decode($finalJson, true);
             if (!is_array($finalMatch)) continue;
+            $row['has_time_series'] = dotaHasGraphableTimeSeries($finalMatch);
             if ($row['game_mode'] === null && is_numeric($finalMatch['game_mode'] ?? null)) {
                 $row['game_mode'] = (int)$finalMatch['game_mode'];
             }
@@ -119,6 +115,24 @@ if (is_file($dbPath)) {
             $collectorRuns = $db->query('SELECT id, started_at, status, api_requests FROM collector_runs ORDER BY id DESC LIMIT 10')->fetchAll(PDO::FETCH_ASSOC);
         }
         [$disk['final_files'], $disk['final_bytes']] = folderStats($dataDir . '/final', '*.json');
+        $hasSummaryCache = (bool)$db->query("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'summary_matches'")->fetchColumn();
+        if ($hasSummaryCache) {
+            $summaryColumns = $db->query('PRAGMA table_info(summary_matches)')->fetchAll(PDO::FETCH_COLUMN, 1);
+            if (in_array('has_time_series', $summaryColumns, true)) {
+                $indexedFiles = (int)$db->query('SELECT COUNT(*) FROM summary_matches WHERE is_current = 1')->fetchColumn();
+                if ($indexedFiles === $disk['final_files']) {
+                    $rankedTimeSeries = $db->query("SELECT COUNT(*) AS matches,
+                            SUM(CASE WHEN s.has_time_series = 1 THEN 1 ELSE 0 END) AS available
+                        FROM matches m LEFT JOIN summary_matches s
+                            ON s.match_id = m.match_id AND s.is_current = 1
+                        WHERE m.lobby_type = 7")->fetch(PDO::FETCH_ASSOC) ?: $rankedTimeSeries;
+                    $rankedTimeSeries['matches'] = (int)$rankedTimeSeries['matches'];
+                    $rankedTimeSeries['available'] = (int)($rankedTimeSeries['available'] ?? 0);
+                    $rankedTimeSeries['missing'] = $rankedTimeSeries['matches'] - $rankedTimeSeries['available'];
+                    $rankedTimeSeries['ready'] = true;
+                }
+            }
+        }
     } catch (Throwable $e) {
         $error = 'Could not read collector data. Check that PHP has PDO SQLite enabled and the data directory is readable.';
     }
@@ -161,7 +175,7 @@ $statusColors = ['pending' => 'green', 'ended' => 'amber', 'fetched' => 'blue', 
   <section class="cards">
     <div class="card"><div class="label">Tracked matches</div><div class="value"><?= number_format($total) ?></div><div class="sub">all recorded matches</div></div>
     <div class="card"><div class="label">Pending matches</div><div class="value" style="color:var(--green)"><?= number_format($pending) ?></div><div class="sub">awaiting final fetch</div></div>
-    <div class="card"><div class="label">Ranked time series</div><div class="value"><?= h(coveragePercent($rankedTimeSeries['available'], $rankedTimeSeries['matches'])) ?></div><div class="sub"><?= number_format($rankedTimeSeries['available']) ?> available · <?= number_format($rankedTimeSeries['missing']) ?> not available of <?= number_format($rankedTimeSeries['matches']) ?> ranked</div></div>
+    <div class="card"><div class="label">Ranked time series</div><div class="value"><?= h($rankedTimeSeries['ready'] ? coveragePercent($rankedTimeSeries['available'], $rankedTimeSeries['matches']) : '—') ?></div><div class="sub"><?php if ($rankedTimeSeries['ready']): ?><?= number_format($rankedTimeSeries['available']) ?> available · <?= number_format($rankedTimeSeries['missing']) ?> unavailable of <?= number_format($rankedTimeSeries['matches']) ?> ranked<?php else: ?><a href="summary.php" style="color:inherit">Open Match summary to index graph coverage</a><?php endif; ?></div></div>
     <div class="card"><div class="label">API calls today</div><div class="value"><?= number_format($callsToday) ?></div><div class="sub">UTC · collector request count</div></div>
     <div class="card"><div class="label">Saved data</div><div class="value"><?= number_format($disk['final_bytes'] / 1048576, 1) ?><small> MB</small></div><div class="sub"><?= number_format($disk['final_files']) ?> final match files</div></div>
   </section>
@@ -178,8 +192,7 @@ $statusColors = ['pending' => 'green', 'ended' => 'amber', 'fetched' => 'blue', 
     </div>
       <div class="table-wrap"><table><thead><tr><th>Match ID</th><th>Status</th><th>Mode</th><th>Avg MMR</th><th>Final JSON</th><th>Time series</th><th>Last seen</th></tr></thead><tbody id="matches">
       <?php foreach ($recent as $row): $status = (string)$row['status']; $color = $statusColors[$status] ?? ''; ?>
-        <?php $hasTimeSeries = $status === 'parsed'; ?>
-        <tr data-search="<?= h(strtolower($row['match_id'] . ' ' . $status)) ?>"><td class="id"><a href="match.php?id=<?= h($row['match_id']) ?>" style="color:inherit;text-decoration:none"><?= h($row['match_id']) ?> ↗</a></td><td><span class="badge <?= h($color) ?>"><?= h($status) ?></span></td><td><?= h(dotaMatchModeLabel($row['lobby_type'], $row['game_mode'])) ?></td><td class="mmr"><?= $row['avg_mmr'] === null ? '—' : number_format((int)$row['avg_mmr']) ?></td><td><?= is_file($dataDir . '/final/' . (int)$row['match_id'] . '.json') ? '<span style="color:var(--green)">Saved</span>' : '<span style="color:var(--muted)">Not yet</span>' ?></td><td><span class="badge <?= $hasTimeSeries ? 'violet' : 'amber' ?>"><?= $hasTimeSeries ? 'Available' : 'Not available' ?></span></td><td><?= $row['last_seen'] ? h(gmdate('M j, H:i', (int)$row['last_seen'])) . ' UTC' : '—' ?></td></tr>
+        <tr data-search="<?= h(strtolower($row['match_id'] . ' ' . $status)) ?>"><td class="id"><a href="match.php?id=<?= h($row['match_id']) ?>" style="color:inherit;text-decoration:none"><?= h($row['match_id']) ?> ↗</a></td><td><span class="badge <?= h($color) ?>"><?= h($status) ?></span></td><td><?= h(dotaMatchModeLabel($row['lobby_type'], $row['game_mode'])) ?></td><td class="mmr"><?= $row['avg_mmr'] === null ? '—' : number_format((int)$row['avg_mmr']) ?></td><td><?= is_file($dataDir . '/final/' . (int)$row['match_id'] . '.json') ? '<span style="color:var(--green)">Saved</span>' : '<span style="color:var(--muted)">Not yet</span>' ?></td><td><span class="badge <?= $row['has_time_series'] ? 'violet' : 'amber' ?>"><?= $row['has_time_series'] ? 'Available' : 'Not available' ?></span></td><td><?= $row['last_seen'] ? h(gmdate('M j, H:i', (int)$row['last_seen'])) . ' UTC' : '—' ?></td></tr>
       <?php endforeach; ?>
       <?php if (!$recent): ?><tr class="empty-row"><td class="empty" colspan="7"><?= $error ? 'Waiting for collector data.' : 'No matches recorded yet.' ?></td></tr><?php endif; ?>
       </tbody></table></div>

@@ -20,8 +20,8 @@ try {
     for ($id = 101; $id <= 152; $id++) {
         $matches[] = [
             'match_id' => $id,
-            'status' => $id === 101 || $id === 103 ? 'parsed'
-                : ($id === 102 ? 'pending' : ($id === 104 ? 'fetched' : ($id === 105 ? 'unparsed' : 'ended'))),
+            'status' => $id === 101 ? 'parsed'
+                : ($id === 102 ? 'pending' : ($id === 103 || $id === 105 ? 'unparsed' : ($id === 104 ? 'fetched' : 'ended'))),
             'avg_mmr' => 6000 + $id,
             'first_seen' => $now - 3600,
             'last_seen' => $now - ($id - 100),
@@ -89,6 +89,10 @@ try {
     $rankedMatch = $match;
     $rankedMatch['match_id'] = 103;
     $rankedMatch['lobby_type'] = 7;
+    foreach ($rankedMatch['players'] as &$rankedPlayer) {
+        unset($rankedPlayer['gold_t'], $rankedPlayer['xp_t']);
+    }
+    unset($rankedPlayer);
     file_put_contents($dataDir . '/final/103.json', json_encode($rankedMatch, JSON_THROW_ON_ERROR));
     unset($db);
 
@@ -110,8 +114,8 @@ try {
     testAssertContains('run.php?id=' . $runId, $html, 'Dashboard should link to collector run details.');
     testAssertContains('summary.php', $html, 'Dashboard should link to the match summary page.');
     testAssertContains('Ranked time series', $html, 'Dashboard should summarize ranked time-series availability.');
-    testAssertContains('33.3%', $html, 'Dashboard should show the ranked time-series availability percentage.');
-    testAssert(preg_match('/<tr data-search="103 parsed".*?<td><span class="badge violet">Available<\\/span><\\/td>/s', $html) === 1, 'Dashboard should show per-match time-series availability.');
+    testAssertContains('Open Match summary to index graph coverage', $html, 'Dashboard should explain when graph coverage has not been indexed.');
+    testAssert(preg_match('/<tr data-search="103 unparsed".*?<td><span class="badge violet">Available<\\/span><\\/td>/s', $html) === 1, 'Dashboard should use graph data rather than collector status for per-match availability.');
     echo "PASS: dashboard summary and pagination\n";
 
     [$status, $html] = testHttpRequest($baseUrl, 'summary.php', $cookieJar);
@@ -119,7 +123,8 @@ try {
     testAssertContains('Radiant win rate', $html, 'Match summary should show Radiant win rate.');
     testAssertContains('Ranked matches analyzed', $html, 'Match summary should label ranked-only match totals.');
     testAssert(preg_match('/<div class="label">Ranked matches analyzed<\\/div><div class="value">1<\\/div>/', $html) === 1, 'Match summary should exclude unranked final matches from its total.');
-    testAssertContains('1 of 3 tracked ranked matches have parsed time-series data.', $html, 'Match summary should show ranked time-series coverage.');
+    testAssertContains('1 of 3 tracked ranked matches have graphable time-series data.', $html, 'Match summary should show graph-based ranked time-series coverage.');
+    testAssertContains('33.3%', $html, 'Match summary should show the graph-based ranked time-series percentage.');
     testAssertContains('100.0%', $html, 'Match summary should calculate the Radiant win rate.');
     testAssertContains('0.0%', $html, 'Match summary should calculate the Dire win rate.');
     testAssertContains('Anti-Mage', $html, 'Match summary should include hero pick totals.');
@@ -133,6 +138,9 @@ try {
     testAssertContains('cdn.cloudflare.steamstatic.com/apps/dota2/images/dota_react/items/blink.png', $html, 'Match summary should render item icons.');
     testAssertContains('Ranked All Pick', $html, 'Match summary should show ranked match modes.');
     testAssert(!str_contains($html, 'Unranked All Pick'), 'Match summary should exclude unranked matches.');
+    [$status, $dashboardHtml] = testHttpRequest($baseUrl, 'index.php', $cookieJar);
+    testAssert($status === 200, 'Dashboard should return HTTP 200 after graph coverage is indexed.');
+    testAssertContains('33.3%', $dashboardHtml, 'Dashboard should show graph-based ranked time-series coverage after indexing.');
     $summaryDb = new PDO('sqlite:' . $dataDir . '/collector.sqlite');
     $summaryDb->exec('UPDATE summary_matches SET is_current = 0 WHERE match_id = 101');
     unset($summaryDb);
@@ -191,10 +199,13 @@ try {
     [$status, $html] = testHttpRequest($baseUrl, 'match.php?id=101', $cookieJar);
     testAssert($status === 200, 'Match report should return HTTP 200.');
     testAssertContains('Radiant Test', $html, 'Match report should render the team names.');
-    testAssertContains('Parsed replay data available', $html, 'Match report should recognize parsed time-series data.');
+    testAssertContains('Time-series graph data available', $html, 'Match report should recognize graphable player time-series data.');
     testAssertContains('Radiant Player 1', $html, 'Match report should render player details.');
     testAssertContains('Unranked All Pick', $html, 'Match report should render a friendly combined mode label.');
     testAssertContains('>All Pick</span>', $html, 'Match report context should label game mode IDs.');
+    [$status, $html] = testHttpRequest($baseUrl, 'match.php?id=103', $cookieJar);
+    testAssert($status === 200, 'Match report should return HTTP 200 for a match with advantage series.');
+    testAssertContains('Time-series graph data available', $html, 'Match report should recognize advantage series even without player series.');
     [, $html] = testHttpRequest($baseUrl, 'match.php?id=9999', $cookieJar);
     testAssertContains('No saved final JSON exists for this match yet.', $html, 'Match report should handle missing match data.');
     [, $html] = testHttpRequest($baseUrl, 'match.php?id=invalid', $cookieJar);

@@ -4,6 +4,7 @@ declare(strict_types=1);
 /** Local parsed-match report. This page reads saved files only; it makes no API requests. */
 require_once __DIR__ . '/data_dir.php';
 require_once __DIR__ . '/includes/mode_labels.php';
+require_once __DIR__ . '/includes/match_series.php';
 $dataDir = appDataDir();
 $matchId = filter_var($_GET['id'] ?? null, FILTER_VALIDATE_INT, ['options' => ['min_range' => 1]]);
 $error = null;
@@ -51,8 +52,7 @@ if ($matchId === false || $matchId === null) {
 }
 
 $players = is_array($match['players'] ?? null) ? $match['players'] : [];
-$parsed = false;
-foreach ($players as $player) if (!empty($player['gold_t']) || !empty($player['xp_t'])) { $parsed = true; break; }
+$hasTimeSeries = dotaHasGraphableTimeSeries($match);
 $duration = (int)($match['duration'] ?? 0);
 $radiantScore = $match['radiant_score'] ?? null;
 $direScore = $match['dire_score'] ?? null;
@@ -82,7 +82,7 @@ $matchMode = dotaMatchModeLabel($match['lobby_type'] ?? null, $match['game_mode'
 </style><link rel="stylesheet" href="assets/theme.css"></head><body><main class="shell">
 <header class="top"><a class="brand brand-home" href="index.php" aria-label="Dota Observer home"><div class="mark">D</div><div><div class="eyebrow">Dota 2 · Research tools</div><div class="title">Dota Observer</div></div></a><nav class="links"><a class="link" href="index.php">← Dashboard</a><?php if ($matchId): ?><a class="link" href="data.php?match=<?= h($matchId) ?>">Final JSON</a><?php endif; ?></nav></header>
 <?php if ($error): ?><div class="alert"><?= h($error) ?></div><?php else: ?>
-<section class="hero"><div><h1><?= h($radiantName) ?> <span style="color:var(--muted);font-size:19px">vs</span> <?= h($direName) ?></h1><p class="sub">Match <?= h($matchId) ?> · <?= h($parsed ? 'Parsed replay data available' : 'Final match data; parsed time series unavailable') ?></p></div><span class="winner <?= isset($match['radiant_win']) && !$match['radiant_win'] ? 'dire' : '' ?>"><?= h($winner) ?></span></section>
+<section class="hero"><div><h1><?= h($radiantName) ?> <span style="color:var(--muted);font-size:19px">vs</span> <?= h($direName) ?></h1><p class="sub">Match <?= h($matchId) ?> · <?= h($hasTimeSeries ? 'Time-series graph data available' : 'No graphable time-series data') ?></p></div><span class="winner <?= isset($match['radiant_win']) && !$match['radiant_win'] ? 'dire' : '' ?>"><?= h($winner) ?></span></section>
 <section class="cards">
   <div class="card"><div class="label">Final score</div><div class="value"><?= h($radiantScore ?? '—') ?> : <?= h($direScore ?? '—') ?></div><div class="subvalue">Radiant : Dire</div></div>
   <div class="card"><div class="label">Duration</div><div class="value"><?= h(fmtTime($duration)) ?></div><div class="subvalue"><?= number_format($duration) ?> seconds</div></div>

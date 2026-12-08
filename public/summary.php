@@ -3,9 +3,10 @@ declare(strict_types=1);
 
 require_once __DIR__ . '/data_dir.php';
 require_once __DIR__ . '/includes/mode_labels.php';
+require_once __DIR__ . '/includes/match_series.php';
 
 const SUMMARY_BATCH_SIZE = 1000;
-const SUMMARY_CACHE_VERSION = '2';
+const SUMMARY_CACHE_VERSION = '3';
 
 function h(mixed $value): string
 {
@@ -38,6 +39,7 @@ $indexedCount = 0;
 $remainingCount = 0;
 $matchStats = ['matches' => 0, 'radiant_wins' => 0, 'results' => 0, 'avg_duration' => null];
 $rankedTimeSeriesStats = ['matches' => 0, 'available' => 0, 'missing' => 0];
+$timeSeriesCoverageReady = false;
 $totalHeroPicks = 0;
 $heroStats = [];
 $itemStats = [];
@@ -98,8 +100,13 @@ if (!is_file($dbPath)) {
             duration INTEGER,
             radiant_win INTEGER,
             game_mode INTEGER,
-            lobby_type INTEGER
+            lobby_type INTEGER,
+            has_time_series INTEGER NOT NULL DEFAULT 0
         )');
+        $summaryColumns = $db->query('PRAGMA table_info(summary_matches)')->fetchAll(PDO::FETCH_COLUMN, 1);
+        if (!in_array('has_time_series', $summaryColumns, true)) {
+            $db->exec('ALTER TABLE summary_matches ADD COLUMN has_time_series INTEGER NOT NULL DEFAULT 0');
+        }
         $db->exec('CREATE TABLE IF NOT EXISTS summary_players (
             match_id INTEGER NOT NULL,
             player_index INTEGER NOT NULL,
@@ -193,6 +200,7 @@ if (!is_file($dbPath)) {
                 'radiant_win' => null,
                 'game_mode' => is_array($match) && is_numeric($match['game_mode'] ?? null) ? (int)$match['game_mode'] : null,
                 'lobby_type' => is_array($match) && is_numeric($match['lobby_type'] ?? null) ? (int)$match['lobby_type'] : null,
+                'has_time_series' => dotaHasGraphableTimeSeries($match),
                 'players' => [],
             ];
             if (is_array($match) && array_key_exists('radiant_win', $match)) {
@@ -250,12 +258,13 @@ if (!is_file($dbPath)) {
             $markStale->execute([$matchId]);
         }
         $saveMatch = $db->prepare('INSERT INTO summary_matches
-            (match_id, file_mtime, file_size, is_current, valid, duration, radiant_win, game_mode, lobby_type)
-            VALUES (?, ?, ?, 1, ?, ?, ?, ?, ?)
+            (match_id, file_mtime, file_size, is_current, valid, duration, radiant_win, game_mode, lobby_type, has_time_series)
+            VALUES (?, ?, ?, 1, ?, ?, ?, ?, ?, ?)
             ON CONFLICT(match_id) DO UPDATE SET file_mtime = excluded.file_mtime,
                 file_size = excluded.file_size, is_current = 1, valid = excluded.valid,
                 duration = excluded.duration, radiant_win = excluded.radiant_win,
-                game_mode = excluded.game_mode, lobby_type = excluded.lobby_type');
+                game_mode = excluded.game_mode, lobby_type = excluded.lobby_type,
+                has_time_series = excluded.has_time_series');
         $savePlayer = $db->prepare('INSERT INTO summary_players
             (match_id, player_index, hero_id, is_radiant, won) VALUES (?, ?, ?, ?, ?)');
         $saveItem = $db->prepare('INSERT INTO summary_player_items
@@ -272,6 +281,7 @@ if (!is_file($dbPath)) {
                 $record['radiant_win'],
                 $record['game_mode'],
                 $record['lobby_type'],
+                (int)$record['has_time_series'],
             ]);
             foreach ($record['players'] as $player) {
                 $savePlayer->execute([
@@ -305,11 +315,13 @@ if (!is_file($dbPath)) {
         $matchStats['results'] = (int)($matchStats['results'] ?? 0);
         $matchStats['dire_wins'] = $matchStats['results'] - $matchStats['radiant_wins'];
         $rankedTimeSeriesStats = $db->query("SELECT COUNT(*) AS matches,
-                SUM(CASE WHEN status = 'parsed' THEN 1 ELSE 0 END) AS available
-            FROM matches WHERE lobby_type = 7")->fetch(PDO::FETCH_ASSOC) ?: $rankedTimeSeriesStats;
+                SUM(CASE WHEN s.is_current = 1 AND s.has_time_series = 1 THEN 1 ELSE 0 END) AS available
+            FROM matches m LEFT JOIN summary_matches s ON s.match_id = m.match_id
+            WHERE m.lobby_type = 7")->fetch(PDO::FETCH_ASSOC) ?: $rankedTimeSeriesStats;
         $rankedTimeSeriesStats['matches'] = (int)$rankedTimeSeriesStats['matches'];
         $rankedTimeSeriesStats['available'] = (int)($rankedTimeSeriesStats['available'] ?? 0);
         $rankedTimeSeriesStats['missing'] = $rankedTimeSeriesStats['matches'] - $rankedTimeSeriesStats['available'];
+        $timeSeriesCoverageReady = $error === null && $remainingCount === 0;
         $totalHeroPicks = (int)$db->query('SELECT COUNT(*) FROM summary_players p
             JOIN summary_matches m ON m.match_id = p.match_id
             WHERE m.is_current = 1 AND m.valid = 1 AND m.lobby_type = 7')->fetchColumn();
@@ -403,9 +415,15 @@ $refresh = $error === null && $remainingCount > 0;
   </section>
   <section class="panel">
     <h2>Ranked time-series coverage</h2>
-    <div class="hint"><?= number_format($rankedTimeSeriesStats['available']) ?> of <?= number_format($rankedTimeSeriesStats['matches']) ?> tracked ranked matches have parsed time-series data.</div>
-    <div class="value"><?= h(percent($rankedTimeSeriesStats['available'], $rankedTimeSeriesStats['matches'])) ?></div>
-    <div class="hint"><?= number_format($rankedTimeSeriesStats['missing']) ?> not available yet or after parsing. Per-match availability is shown on the dashboard.</div>
+    <?php if ($timeSeriesCoverageReady): ?>
+      <div class="hint"><?= number_format($rankedTimeSeriesStats['available']) ?> of <?= number_format($rankedTimeSeriesStats['matches']) ?> tracked ranked matches have graphable time-series data.</div>
+      <div class="value"><?= h(percent($rankedTimeSeriesStats['available'], $rankedTimeSeriesStats['matches'])) ?></div>
+      <div class="hint"><?= number_format($rankedTimeSeriesStats['missing']) ?> have no graphable series in the saved final match data. Per-match availability is shown on the dashboard.</div>
+    <?php elseif ($error !== null): ?>
+      <div class="value">—</div><div class="hint">Could not determine graph availability from saved match files.</div>
+    <?php else: ?>
+      <div class="value">Indexing…</div><div class="hint"><?= number_format($indexedCount) ?> of <?= number_format($fileCount) ?> final files checked. Coverage will appear when indexing completes.</div>
+    <?php endif; ?>
   </section>
   <div class="tables">
     <section class="table-panel">
