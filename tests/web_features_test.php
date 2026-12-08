@@ -103,7 +103,27 @@ try {
     testAssertContains('Recent collector runs', $html, 'Dashboard should show the collector run log.');
     testAssertContains('2 API requests', $html, 'Dashboard should show the request count for a collector run.');
     testAssertContains('run.php?id=' . $runId, $html, 'Dashboard should link to collector run details.');
+    testAssertContains('summary.php', $html, 'Dashboard should link to the match summary page.');
     echo "PASS: dashboard summary and pagination\n";
+
+    [$status, $html] = testHttpRequest($baseUrl, 'summary.php', $cookieJar);
+    testAssert($status === 200, 'Match summary page should return HTTP 200.');
+    testAssertContains('Radiant win rate', $html, 'Match summary should show Radiant win rate.');
+    testAssertContains('100.0%', $html, 'Match summary should calculate the Radiant win rate.');
+    testAssertContains('0.0%', $html, 'Match summary should calculate the Dire win rate.');
+    testAssertContains('Anti-Mage', $html, 'Match summary should include hero pick totals.');
+    testAssertContains('Axe', $html, 'Match summary should include Dire hero picks.');
+    testAssertContains('Unranked All Pick', $html, 'Match summary should show named match modes.');
+    $summaryDb = new PDO('sqlite:' . $dataDir . '/collector.sqlite');
+    $summaryDb->exec('UPDATE summary_matches SET is_current = 0 WHERE match_id = 101');
+    unset($summaryDb);
+    [$status, $html] = testHttpRequest($baseUrl, 'summary.php', $cookieJar);
+    testAssert($status === 200, 'Match summary should recover stale cached matches.');
+    $summaryDb = new PDO('sqlite:' . $dataDir . '/collector.sqlite');
+    $isCurrent = (int)$summaryDb->query('SELECT is_current FROM summary_matches WHERE match_id = 101')->fetchColumn();
+    testAssert($isCurrent === 1, 'Summary should re-index a cached match marked as non-current.');
+    unset($summaryDb);
+    echo "PASS: match summary aggregates results, hero picks, and modes\n";
 
     [$status, $html] = testHttpRequest($baseUrl, 'usage.php', $cookieJar);
     testAssert($status === 200, 'API usage page should return HTTP 200.');
@@ -235,6 +255,8 @@ try {
         testAssertContains('Collector database not found yet.', $html, 'Data browser should explain that its database is missing.');
         [, $html] = testHttpRequest($emptyUrl, 'settings.php', $emptyCookieJar);
         testAssertContains('Settings unavailable', $html, 'Settings should explain when the database is missing.');
+        [, $html] = testHttpRequest($emptyUrl, 'summary.php', $emptyCookieJar);
+        testAssertContains('Collector database not found.', $html, 'Summary should explain when collector data is missing.');
         echo "PASS: web pages explain missing database and settings configuration\n";
     } finally {
         if ($emptyServer !== null) {
