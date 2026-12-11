@@ -36,8 +36,12 @@ function cleanupApplyCandidates(PDO $db, string $dataDir, array $candidates): ar
     $removedFiles = 0;
     foreach ($candidates as $match) {
         $id = (int)$match['match_id'];
-        $path = $dataDir . '/final/' . $id . '.json';
-        if (is_file($path) && unlink($path)) $removedFiles++;
+        foreach ([
+            $dataDir . '/final/' . $id . '.json',
+            $dataDir . '/live/' . $id . '.jsonl',
+        ] as $path) {
+            if (is_file($path) && unlink($path)) $removedFiles++;
+        }
     }
     return ['records' => count($candidates), 'files' => $removedFiles];
 }

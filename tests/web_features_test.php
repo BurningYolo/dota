@@ -247,6 +247,9 @@ try {
     testAssertContains('Ranked</label>', $html, 'Settings should offer named lobby type filters.');
     $csrf = extractCsrf($html);
 
+    $liveDirectory = $dataDir . DIRECTORY_SEPARATOR . 'live';
+    mkdir($liveDirectory, 0777, true);
+    file_put_contents($liveDirectory . DIRECTORY_SEPARATOR . '101.jsonl', "{\"t\":1,\"game\":{\"match_id\":101}}\n");
     [$status, $archiveBody] = testHttpRequest($baseUrl, 'download.php', $cookieJar);
     testAssert($status === 200, 'Data download should return HTTP 200.');
     $archivePath = $root . DIRECTORY_SEPARATOR . 'download.tar.gz';
@@ -254,6 +257,7 @@ try {
     $archive = new PharData($archivePath);
     testAssert(isset($archive['data/collector.sqlite']), 'Download should include a SQLite database snapshot.');
     testAssert(isset($archive['data/final/101.json']), 'Download should include final match JSON.');
+    testAssert(isset($archive['data/live/101.jsonl']), 'Download should include live match snapshots.');
     $extractPath = $root . DIRECTORY_SEPARATOR . 'download-extracted';
     $archive->extractTo($extractPath);
     $downloadedDb = new PDO('sqlite:' . $extractPath . DIRECTORY_SEPARATOR . 'data' . DIRECTORY_SEPARATOR . 'collector.sqlite');

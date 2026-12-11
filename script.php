@@ -16,11 +16,11 @@ require_once $modeLabelsPath;
  * Dota 2 final-match collector (OpenDota API)
  *
  * What it does
- *  1. Uses GET /live only to discover completed-match IDs and average MMR.
- *  2. Does not save live snapshots or send per-match requests for live games.
- *  3. Once a match disappears from /live, fetches its final JSON once from
+ *  1. Uses GET /live to discover active matches and appends changed game state
+ *     to data/live/<id>.jsonl without sending per-match requests while live.
+ *  2. Once a match disappears from /live, fetches its final JSON once from
  *     GET /matches/<id>, with backoff if OpenDota does not have it yet.
- *  4. Requests a replay parse (POST /request/<id>) once, then re-fetches later
+ *  3. Requests a replay parse (POST /request/<id>) once, then re-fetches later
  *     to replace the raw JSON with the parsed version (per-minute gold/xp arrays).
  *
  * Usage:   php script.php [--once]
@@ -61,17 +61,17 @@ $dailyBudget = (int)(getenv('DAILY_BUDGET') ?: 0);
 $apiRequestCount = 0;
 $collectorRunId = null;
 $dataDir     = rtrim((string)(getenv('DATA_DIR') ?: __DIR__ . '/data'), '/');
-// Optional filters, comma-separated ints. Lobby type 7 is ranked; use other values to override.
+// Optional comma-separated filters. An empty lobby filter includes all lobby types.
 $gameModes   = dotaParseIdList((string)(getenv('GAME_MODES') ?: ''));
 $lobbyTypesSetting = getenv('LOBBY_TYPES');
-$lobbyTypes  = dotaParseIdList($lobbyTypesSetting !== false && trim($lobbyTypesSetting) !== '' ? $lobbyTypesSetting : '7');
+$lobbyTypes  = dotaParseIdList($lobbyTypesSetting === false ? '' : $lobbyTypesSetting);
 $skipLeague  = (getenv('INCLUDE_LEAGUE_GAMES') ?: '0') !== '1'; // skip pro/league games by default
 // If a /live entry's last_update_time stops changing for this long, treat the match as ended.
 $staleSeconds = (int)(getenv('STALE_SECONDS') ?: 600);
 const MMR_MONITOR_INTERVAL_SECONDS = 900;
 const MMR_MONITOR_LAST_LOG_SETTING = 'mmr_monitor_last_log_at';
 
-foreach ([$dataDir, "$dataDir/final"] as $dir) {
+foreach ([$dataDir, "$dataDir/live", "$dataDir/final"] as $dir) {
     if (!is_dir($dir) && !mkdir($dir, 0775, true) && !is_dir($dir)) {
         fwrite(STDERR, "Cannot create $dir\n");
         exit(1);
@@ -104,6 +104,9 @@ $db->exec('CREATE TABLE IF NOT EXISTS matches (
 )');
 $db->exec('CREATE TABLE IF NOT EXISTS usage (day TEXT PRIMARY KEY, calls INTEGER NOT NULL)');
 $db->exec('CREATE TABLE IF NOT EXISTS settings (name TEXT PRIMARY KEY, value TEXT NOT NULL)');
+$existingLobbyTypes = $db->prepare('SELECT value FROM settings WHERE name = ?');
+$existingLobbyTypes->execute(['lobby_types']);
+$existingLobbyTypes = $existingLobbyTypes->fetchColumn();
 $seedSetting = $db->prepare('INSERT OR IGNORE INTO settings (name, value) VALUES (?, ?)');
 foreach ([
     'min_mmr' => (string)$minMmr,
@@ -114,6 +117,14 @@ foreach ([
     'lobby_types' => implode(',', $lobbyTypes),
 ] as $name => $value) {
     $seedSetting->execute([$name, $value]);
+}
+$filterMigration = $db->prepare('SELECT value FROM settings WHERE name = ?');
+$filterMigration->execute(['lobby_types_default_migrated']);
+if ($filterMigration->fetchColumn() === false) {
+    if ($existingLobbyTypes === '7') {
+        $db->prepare('UPDATE settings SET value = ? WHERE name = ?')->execute(['*', 'lobby_types']);
+    }
+    $seedSetting->execute(['lobby_types_default_migrated', '1']);
 }
 // Added later: track the feed's last_update_time and when we last saw it change.
 foreach ([
@@ -217,8 +228,9 @@ function loadCollectorSettings(): void
     $dailyBudget = max(0, min(1000000, (int)($settings['daily_budget'] ?? $dailyBudget)));
     $gameModes = dotaParseIdList((string)($settings['game_modes'] ?? implode(',', $gameModes)));
     $lobbyTypesSetting = trim((string)($settings['lobby_types'] ?? implode(',', $lobbyTypes)));
-    if ($lobbyTypesSetting === '') $lobbyTypesSetting = '7';
-    $lobbyTypes = $lobbyTypesSetting === '*' ? [] : dotaParseIdList($lobbyTypesSetting);
+    $lobbyTypes = $lobbyTypesSetting === '' || $lobbyTypesSetting === '*'
+        ? []
+        : dotaParseIdList($lobbyTypesSetting);
 }
 
 /** Returns [httpCode, body|null]. code 0 = not sent (budget) or network error. */
@@ -293,7 +305,7 @@ function saveAtomic(string $path, string $content): void
 
 function discoverMatches(): void
 {
-    global $db, $minMmr, $gameModes, $lobbyTypes, $skipLeague, $staleSeconds;
+    global $db, $dataDir, $minMmr, $gameModes, $lobbyTypes, $skipLeague, $staleSeconds;
     static $loggedKeys = false;
 
     [$code, $body] = api('GET', '/live');
@@ -359,6 +371,7 @@ function discoverMatches(): void
         }
         $seen[$id] = true;
         $lu = (int)($g['last_update_time'] ?? 0);
+        $saveSnapshot = false;
         if ($status === false) {
             if ($lu > 0 && ($now - $lu) > $staleSeconds) {
                 // Feed entry is already stale (the game stopped updating long ago):
@@ -369,13 +382,23 @@ function discoverMatches(): void
             }
             $ins->execute([$id, $mmr, $now, $now, $lu, $now, $gameMode, $lobbyType]);
             logm("New match discovered $id (avg MMR $mmr)");
+            $saveSnapshot = true;
         } else {
             $changed   = $lu !== (int)$row['last_update'];
             $changedAt = $changed ? $now : (int)$row['changed_at'];
             $upd->execute([$now, $mmr, $lu, $changedAt, $gameMode, $lobbyType, $id]);
+            $saveSnapshot = $changed;
             if (!$changed && ($now - $changedAt) > $staleSeconds) {
                 $toEnded->execute([$now + 60, $id]);
                 logm("Match $id stopped updating for " . intdiv($now - $changedAt, 60) . ' min; queued for final fetch');
+            }
+        }
+        if ($saveSnapshot) {
+            $snapshot = json_encode(['t' => $now, 'game' => $g]);
+            if ($snapshot === false) {
+                logm("Could not encode live snapshot for $id: " . json_last_error_msg());
+            } elseif (file_put_contents("$dataDir/live/$id.jsonl", $snapshot . PHP_EOL, FILE_APPEND | LOCK_EX) === false) {
+                logm("Could not save live snapshot for $id");
             }
         }
     }

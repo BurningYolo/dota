@@ -2,7 +2,7 @@
 declare(strict_types=1);
 
 /**
- * Status report for the final-match collector
+ * Status report for the live and final-match collector
  * Usage (run from the same folder as the collector): php status.php
  * Optional: set DATA_DIR if you changed it.
  */
@@ -35,6 +35,8 @@ function dirSize(string $dir): int
     }
     return $bytes;
 }
+$liveFiles = glob($dataDir . '/live/*.jsonl') ?: [];
 $finalFiles = glob($dataDir . '/final/*.json') ?: [];
-printf("\n== Disk ==\n  final: %d files, %.1f MB\n",
+printf("\n== Disk ==\n  live:  %d files, %.1f MB\n  final: %d files, %.1f MB\n",
+    count($liveFiles), dirSize($dataDir . '/live') / 1048576,
     count($finalFiles), dirSize($dataDir . '/final') / 1048576);

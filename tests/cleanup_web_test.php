@@ -22,6 +22,9 @@ try {
     ]);
     file_put_contents($dataDir . '/final/801.json', '{"players":[{"hero_id":1}]}');
     file_put_contents($dataDir . '/final/803.json', '{"players":[]}');
+    $liveDir = $dataDir . DIRECTORY_SEPARATOR . 'live';
+    mkdir($liveDir, 0777, true);
+    file_put_contents($liveDir . DIRECTORY_SEPARATOR . '803.jsonl', "{\"t\":1,\"game\":{\"match_id\":803}}\n");
     $secret = bin2hex(random_bytes(32));
     file_put_contents($dataDir . '/cleanup.token', $secret . PHP_EOL);
     unset($db);
@@ -87,6 +90,7 @@ try {
     testAssert($remainingIds === [801], 'Web cleanup should remove only records without usable player data.');
     testAssert(is_file($dataDir . '/final/801.json'), 'Web cleanup should preserve valid match data.');
     testAssert(!is_file($dataDir . '/final/803.json'), 'Web cleanup should remove invalid final files.');
+    testAssert(!is_file($liveDir . DIRECTORY_SEPARATOR . '803.jsonl'), 'Web cleanup should remove live snapshots for deleted records.');
 
     [$status, $html] = testHttpRequest($baseUrl, 'cleanup.php', $cookieJar);
     testAssert($status === 200, 'Cleanup result page should return HTTP 200.');

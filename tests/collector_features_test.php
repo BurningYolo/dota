@@ -36,7 +36,7 @@ function startCollector(string $root, string $dataDir, string $apiUrl, array $ex
         'MIN_INTERVAL' => '0.02',
         'DAILY_BUDGET' => '20',
         'GAME_MODES' => '22',
-        'LOBBY_TYPES' => '7',
+        'LOBBY_TYPES' => '',
         'INCLUDE_LEAGUE_GAMES' => '0',
         'STALE_SECONDS' => '600',
     ], $extraEnvironment);
@@ -164,10 +164,11 @@ try {
         'poll_seconds' => '10',
         'min_interval' => '0.02',
         'daily_budget' => '20',
+        'lobby_types' => '7',
     ]);
     unset($db);
     [$mockServer, $mockUrl, $apiLog] = startMockApi($root, 'live');
-    [$collector, $collectorLog] = startCollector($root, $liveData, $mockUrl, ['MIN_MMR' => '6000', 'LOBBY_TYPES' => '']);
+    [$collector, $collectorLog] = startCollector($root, $liveData, $mockUrl, ['MIN_MMR' => '6000']);
     waitForMatchState($collector, $liveData, 9101, 'pending', null, $collectorLog);
     $liveMonitorLog = (string)file_get_contents($liveData . '/mmr-monitor.log');
     testAssertContains('min_mmr=6000 live_games=8 measured_mmr=8 meeting_min=6 below_min=2 missing_mmr=0', $liveMonitorLog, 'MMR monitor should count live games on either side of the configured threshold.');
@@ -187,17 +188,26 @@ try {
 
     $db = new PDO('sqlite:' . $liveData . '/collector.sqlite');
     $rows = $db->query('SELECT match_id, status FROM matches ORDER BY match_id')->fetchAll(PDO::FETCH_KEY_PAIR);
-    testAssert($rows === [9101 => 'pending', 9102 => 'pending', 9106 => 'ended', 9107 => 'ended', 9108 => 'pending', 9109 => 'pending'], 'A saved MMR threshold should discover matching ranked games from the live feed.');
+    testAssert($rows === [9101 => 'pending', 9102 => 'pending', 9104 => 'pending', 9106 => 'ended', 9107 => 'ended', 9108 => 'pending', 9109 => 'pending'], 'A saved MMR threshold should discover active games across lobby types.');
+    $storedLobbyTypes = $db->query("SELECT value FROM settings WHERE name = 'lobby_types'")->fetchColumn();
+    testAssert($storedLobbyTypes === '*', 'The legacy ranked-only default should migrate to all lobby types.');
     $trackedMode = $db->query('SELECT game_mode, lobby_type FROM matches WHERE match_id = 9101')->fetch(PDO::FETCH_ASSOC);
     testAssert((int)$trackedMode['game_mode'] === 22 && (int)$trackedMode['lobby_type'] === 7, 'Collector should persist game mode and lobby type metadata for display.');
     testAssertContains('Minimum MMR updated to 5000', (string)file_get_contents($collectorLog), 'Collector should log when the minimum MMR changes while it is running.');
     testAssert((int)$stale['next_at'] > time(), 'Stale matches should be queued for a delayed final fetch.');
     $missing = $db->query('SELECT misses, next_at FROM matches WHERE match_id = 9107')->fetch(PDO::FETCH_ASSOC);
     testAssert((int)$missing['misses'] === 3 && (int)$missing['next_at'] > time(), 'Matches missing for three polls should transition to ended with a final-fetch delay.');
-    testAssert(!is_dir($liveData . '/live'), 'Collector should not create live snapshot storage.');
+    $liveSnapshots = file($liveData . '/live/9101.jsonl', FILE_IGNORE_NEW_LINES | FILE_SKIP_EMPTY_LINES);
+    testAssert(is_array($liveSnapshots) && count($liveSnapshots) >= 1, 'Collector should save snapshots as live games update.');
+    $firstLiveSnapshot = json_decode($liveSnapshots[0], true);
+    testAssert(
+        is_array($firstLiveSnapshot) && ($firstLiveSnapshot['game']['match_id'] ?? null) === 9101,
+        'Live snapshots should include the observed game data.'
+    );
+    testAssert(is_file($liveData . '/live/9104.jsonl'), 'Collector should snapshot active matches from non-ranked lobby types.');
     testAssertContains('GET /matches/9106', (string)file_get_contents($apiLog), 'Stale match should be queued for final fetch.');
     unset($db);
-    echo "PASS: collector discovers matches without saving live snapshots and queues final fetches\n";
+    echo "PASS: collector snapshots live games and queues final fetches\n";
 
     $fetchData = $root . DIRECTORY_SEPARATOR . 'collector-fetch';
     createLegacyCollectorRow($fetchData, 9201, 'ended');

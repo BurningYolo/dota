@@ -26,7 +26,7 @@ The Compose setup runs the collector and dashboard in separate containers. Both 
 
 The settings page is at `/settings.php` and is available without login. The dashboard, raw match data, and downloads do not require login. Restrict port 8181 in your VPS provider firewall to trusted IPs if you want private access. For private access, keep the port on loopback and use an SSH tunnel instead.
 
-The dashboard's **Download all data** button downloads a `.tar.gz` archive of the SQLite database and final match JSON files.
+The dashboard's **Download all data** button downloads a `.tar.gz` archive of the SQLite database, live snapshots, and final match JSON files.
 
 On an existing install, change the minimum MMR on the settings page. Its saved SQLite value takes precedence over `MIN_MMR` in `.env`; that environment value only seeds a new database. The collector applies saved settings on its next cycle and logs `Minimum MMR updated to 5000` when the value changes. A 5,000 minimum includes matches averaging 5,000 and above; the feed is used only to discover newly finished matches.
 
@@ -83,7 +83,7 @@ The installer copies the app to `/opt/dota-observer`, imports local collector da
 
 ## Resume the existing collection
 
-For an existing VPS database, stop the service before copying data. Copy the local `data/` directory to `/var/lib/dota-observer/data` on the VPS, preserving `collector.sqlite` and `final/`. Then set ownership and start the service:
+For an existing VPS database, stop the service before copying data. Copy the local `data/` directory to `/var/lib/dota-observer/data` on the VPS, preserving `collector.sqlite`, `live/`, and `final/`. Then set ownership and start the service:
 
 ```sh
 sudo systemctl stop dota-collector

@@ -33,7 +33,7 @@ $settings = [
     'min_interval' => '1.1',
     'daily_budget' => '0',
     'game_modes' => '',
-    'lobby_types' => '7',
+    'lobby_types' => '*',
 ];
 
 if (is_file($dbPath)) {
@@ -49,8 +49,7 @@ if (is_file($dbPath)) {
 
 $selectedGameModes = dotaParseIdList((string)$settings['game_modes']);
 $storedLobbyTypes = trim((string)$settings['lobby_types']);
-if ($storedLobbyTypes === '') $storedLobbyTypes = '7';
-$allLobbyTypes = $storedLobbyTypes === '*';
+$allLobbyTypes = $storedLobbyTypes === '' || $storedLobbyTypes === '*';
 $selectedLobbyTypes = $allLobbyTypes ? [] : dotaParseIdList($storedLobbyTypes);
 
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
@@ -112,6 +111,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                     $upsert->execute([$name, (string)$value]);
                     $settings[$name] = (string)$value;
                 }
+                $upsert->execute(['lobby_types_default_migrated', '1']);
                 $selectedGameModes = $values['game_modes'] === '' ? [] : dotaParseIdList($values['game_modes']);
                 $allLobbyTypes = $values['lobby_types'] === '*';
                 $selectedLobbyTypes = $allLobbyTypes ? [] : dotaParseIdList($values['lobby_types']);
@@ -168,7 +168,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             <div class="mode-options">
               <?php foreach (DOTA_LOBBY_TYPES as $id => $name): ?><label><input type="checkbox" name="lobby_types[]" value="<?= (int)$id ?>" <?= in_array($id, $selectedLobbyTypes, true) ? 'checked' : '' ?>> <?= h($name) ?></label><?php endforeach; ?>
             </div>
-            <div class="hint">Ranked (7) is the default. Select one or more types, or choose all.</div>
+            <div class="hint">All lobby types are included by default. Select one or more types to filter.</div>
           </fieldset>
         </div>
         <div class="cost">API calls are billed at the rate on your account. Live feed calls only discover match IDs; match detail and replay parse requests are used only after matches finish.</div>
